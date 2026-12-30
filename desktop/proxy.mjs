@@ -1,4 +1,14 @@
 import { execFileSync } from "node:child_process";
+import {
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
+import { join } from "node:path";
 import { isIP } from "node:net";
 
 function setting(schema, key) {
@@ -11,7 +21,7 @@ function setting(schema, key) {
     .replace(/^'|'$/g, "");
 }
 
-export function desktopProxy(env = process.env, get = setting) {
+export function desktopProxy(env = process.env, get = setting, targets = []) {
   if (
     [
       "https_proxy",
@@ -30,6 +40,7 @@ export function desktopProxy(env = process.env, get = setting) {
     return true;
   }
   if (mode === "none") return true;
+  if (mode === "auto") return pacRoute(env, targets, get);
   if (mode !== "manual") return false;
   try {
     if (get(".http", "use-authentication") === "true") return false;
@@ -61,6 +72,98 @@ export function desktopProxy(env = process.env, get = setting) {
       ["localhost", "127.0.0.1", "::1", ...bypass].join(",");
     env.HTTPS_PROXY = env.https_proxy = secure;
     env.HTTP_PROXY = env.http_proxy = plain || secure;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Resolve through GLib. Never execute a downloaded PAC script in Node.
+export function pacLookup(pac, url) {
+  const location = new URL(pac);
+  let source;
+  if (location.protocol === "file:") {
+    const st = statSync(location);
+    if (!st.isFile() || st.size > 1048576) throw Error("PAC 文件不可用");
+    source = readFileSync(location, "utf8");
+  } else {
+    source = execFileSync(
+      process.execPath,
+      [join(import.meta.dirname, "pac-source.mjs"), pac],
+      {
+        timeout: 7500,
+        encoding: "utf8",
+        maxBuffer: 1048576,
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    );
+  }
+  // GLib also returns direct:// for a failed evaluation. Tag a deliberate DIRECT
+  // before handing the script to the system process, so failures stay blocked.
+  const dir = mkdtempSync(join(tmpdir(), "vibe-pac-"));
+  try {
+    const path = join(dir, "route.pac");
+    writeFileSync(
+      path,
+      source +
+        `
+;var originalVibeLookup=FindProxyForURL;
+ FindProxyForURL=function(url,host){
+ var first=String(originalVibeLookup(url,host)).split(";")[0].trim();
+ return first.toUpperCase()==="DIRECT"?"PROXY explicit-direct.invalid:47819":first;
+ };`,
+      { mode: 0o600 },
+    );
+    return systemLookup(pathToFileURL(path).href, url);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+function systemLookup(pac, url) {
+  if (!["http:", "https:", "file:"].includes(new URL(pac).protocol))
+    throw Error("PAC 地址无效");
+  const out = execFileSync(
+    "/usr/bin/gdbus",
+    [
+      "call",
+      "--session",
+      "--dest",
+      "org.gtk.GLib.PACRunner",
+      "--object-path",
+      "/org/gtk/GLib/PACRunner",
+      "--method",
+      "org.gtk.GLib.PACRunner.Lookup",
+      pac,
+      url,
+    ],
+    { timeout: 8000, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const first = out.match(/^\(\['([^']+)'/u)?.[1];
+  if (first === "http://explicit-direct.invalid:47819") return "direct://";
+  if (first === "direct://") throw Error("PAC 未返回可验证的路由");
+  const proxy = new URL(first);
+  if (
+    !["http:", "https:", "socks5:", "socks:"].includes(proxy.protocol) ||
+    proxy.username ||
+    proxy.password
+  )
+    throw Error("代理不可用");
+  return first.replace(/^socks5?:/, "socks5h:");
+}
+export function pacRoute(env, targets, get, lookup = pacLookup) {
+  try {
+    const pac = get("", "autoconfig-url");
+    if (!pac || !targets.length) return false;
+    const replies = [...new Set(targets.map((url) => lookup(pac, url)))];
+    if (replies.length !== 1) return false;
+    if (replies[0] !== "direct://") {
+      env.https_proxy =
+        env.HTTPS_PROXY =
+        env.http_proxy =
+        env.HTTP_PROXY =
+          replies[0];
+      env.NO_PROXY = env.no_proxy = "localhost,127.0.0.1,::1";
+    }
     return true;
   } catch {
     return false;

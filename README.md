@@ -1,6 +1,6 @@
 # Vibe Usage Linux
 
-Ubuntu GNOME 的非官方 [Vibe Usage](https://github.com/vibe-cafe/vibe-usage) 桌面客户端。0.2.0 面向 amd64，交互和统计口径参考 [macOS v0.10.4](https://github.com/vibe-cafe/vibe-usage-app/tree/v0.10.4)。
+Ubuntu GNOME 的非官方 [Vibe Usage](https://github.com/vibe-cafe/vibe-usage) 桌面客户端。0.3.0 面向 amd64，交互和统计口径参考 [macOS v0.10.4](https://github.com/vibe-cafe/vibe-usage-app/tree/v0.10.4)。
 
 ## 安装与使用
 
@@ -16,9 +16,17 @@ Ubuntu GNOME 的非官方 [Vibe Usage](https://github.com/vibe-cafe/vibe-usage) 
 - 面板每 5 分钟刷新用量和已开启的配额。用量和去重时长来自所配置服务器的 /api/usage 和 /api/usage/activity。费用沿用服务端估算。输入包含两种缓存写入，缓存指标仅计读取。模型筛选不改变活跃时间或 AI 工时。
 - 链接后官方 CLI 会上传用量统计，包含工具、模型、项目名、设备名、Token 和活动时段。主动同步可用底栏或托盘菜单。自动同步由桌面进程每分钟检查，间隔约 30 分钟。桌面端退出后其调度停止。
 - 检测到已启用或运行中的用户级 vibe-usage.service 时，桌面端跳过定时上传。原服务继续使用原有版本。确认接管会执行 systemctl --user disable --now vibe-usage.service，可在设置里恢复。卸载前如需保留原服务，请先恢复。
-- Codex 默认只读 CODEX_HOME 或 ~/.codex 下最近会话的 rate_limits。只扫描最近三个日期目录的八个最新文件，每个文件末尾最多 1 MiB。共用目录的多账号无法准确区分。本机安装 Codex 后可选实时查询，通过 codex app-server 的 account/rateLimits/read 获取，失败回退快照。Claude 读取 Claude Code 的 cachedUsageUtilization。快照超过 24 小时或达到重置时间就不再显示该窗口百分比。
-- 其余六家订阅（Cursor、Grok、Kimi Code、ZCode、Antigravity、OpenCode Go）由官方 CLI 查询，默认需手动启用。是否可用取决于本地登录、网络和官方 CLI 的平台支持。网络请求优先使用进程代理环境变量。未设置时读取 GNOME 手动代理，支持普通主机例外，暂不转换通配符和 CIDR。遇到不支持的 PAC 或需要认证的桌面代理时暂停，避免直接联网。
-- 本版尚未覆盖 macOS 的自定义网页皮肤、Claude 主动联网探测、完整的系统 PAC 代理和 macOS 专属窗口行为。经典布局为 Linux 的简化版。
+- Codex 默认只读 CODEX_HOME 或 ~/.codex 下最近会话的 rate_limits。只扫描最近三个日期目录的八个最新文件，每个文件末尾最多 1 MiB。共用目录的多账号无法准确区分。本机安装 Codex 后可选实时查询，通过 codex app-server 的 account/rateLimits/read 获取，失败回退快照。Claude 默认读取 Claude Code 的 cachedUsageUtilization。可在订阅设置启用实时查询，需要本机 Claude Code 已登录并支持安全模式与 get_usage 控制请求。只发送初始化和额度请求，不提交提示词。实时查询失败时显示快照或登录提示。快照超过 24 小时或达到重置时间就不再显示该窗口百分比。
+- 其余六家订阅（Cursor、Grok、Kimi Code、ZCode、Antigravity、OpenCode Go）由官方 CLI 查询，默认需手动启用。是否可用取决于本地登录、网络和官方 CLI 的平台支持。网络请求优先使用进程代理环境变量。未设置时读取 GNOME 手动代理，支持普通主机例外，暂不转换通配符和 CIDR。需要认证的手动代理暂不支持。
+- GNOME 自动代理使用系统 GLib PACRunner，在单独的系统进程里求值。支持 file、HTTP 和 HTTPS 地址，脚本上限 1 MiB。桌面端为各操作选取代表性目标地址，将一致的首选路由交给 CLI。无法确认路由时暂停操作。同一操作需用不同代理、按路径精细分流、自动发现及脚本地址重定向暂不支持。命令行代理环境变量优先。
+
+## 经典布局与皮肤
+
+在设置里选择经典卡片布局可横向浏览订阅，拖动顶部标签调整顺序，点击灰色标签返回设置。经典布局使用四张用量卡和柱状图。
+
+在设置里载入示例、粘贴代码或导入可信的单文件 HTML（最多 256 KiB）。点击应用后，皮肤替换近期消耗区，保留原生订阅、日期、筛选和详情。可临时显示原生面板或在设置中恢复默认。皮肤在沙箱 iframe 运行，无法直接读取 CLI 配置。请勿加载不可信脚本。
+
+支持上游网页皮肤接口 v1 的子集。通过 vibeUsage.onUpdate 获取费用、Token、趋势、活跃和配额快照。支持 resizeHeight、useDefaultPanel、setPeriod（预设日期）以及每份皮肤 64 KiB 的 storage.get/set。修改 HTML 或切换账号会使用新的存储范围。尚未实现完整的排行榜数据、全部交互动作、独立预览窗口和 macOS 窗口行为。
 
 ## 更新机制
 

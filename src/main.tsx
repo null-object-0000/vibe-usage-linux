@@ -6,6 +6,7 @@ import { Dashboard } from "./Dashboard";
 import { call, stamp, names, preference, type Status, type Quota } from "./api";
 import type { Filters } from "./summary";
 import "./style.css";
+import { example } from "./Skin";
 
 type Snapshot = {
   at: string;
@@ -34,7 +35,7 @@ function Meter({
     ? "网络条件不满足，已暂停"
     : q?.message || "暂无可用记录";
   return (
-    <div className="provider">
+    <div id={"card-" + id} className="provider">
       <div className="row">
         <button className="brand" onClick={choose} title={"筛选 " + names[id]}>
           <i>{names[id].slice(0, 1)}</i>
@@ -84,7 +85,7 @@ function Meter({
               <span>{m.resetsAt && stamp(m.resetsAt) + " 重置"}</span>
             </span>
           ))}
-          {!q?.meters.length && info}
+          {q?.meters.length ? q.message : info}
         </p>
       )}
     </div>
@@ -111,6 +112,12 @@ function App() {
     [diagnostic, show] = useState("");
   const [more, expand] = useState(false),
     [classic, style] = useState(() => preference("classic", false));
+  const [skin, setSkin] = useState(() => preference("skin", ""));
+  const [draft, edit] = useState(skin);
+  const [claudeLive, setClaudeLive] = useState(() =>
+    preference("claudeLive", false),
+  );
+  const [tab, setTab] = useState("");
   const [live, setLive] = useState(() => preference("live", false));
   const [tray, setTray] = useState(() => preference("tray", [false, false]));
   const [used, setUsed] = useState(() => preference("used", false));
@@ -148,14 +155,26 @@ function App() {
       codex: local.codex,
       claude: local.claude,
     }));
-    if (live && enabled("codex", s)) {
-      const current = await call<Quota | null>("codex");
-      if (seq.current !== n) return;
-      if (current) {
-        local.codex = current;
-        setQuotas((prev) => ({ ...prev, codex: current }));
-      }
-    }
+    await Promise.all(
+      ["codex", "claude"].map(async (id) => {
+        if (!(id === "codex" ? live : claudeLive) || !enabled(id, s)) return;
+        const current = await call<Quota | null>(id).catch(() => null);
+        if (seq.current !== n) return;
+        if (current) local[id] = current;
+        else if (local[id]) local[id].message = "实时查询不可用，显示最近快照";
+        else
+          local[id] = {
+            id,
+            source: "",
+            status: "missing",
+            meters: [],
+            fetchedAt: "",
+            message: "未获取额度，请检查客户端登录",
+          };
+        setQuotas((prev) => ({ ...prev, [id]: local[id] }));
+      }),
+    );
+    if (seq.current !== n) return;
     const ids = s.products.filter((x) => enabled(x.id, s)).map((x) => x.id);
     if (ids.length) {
       const results = await call<Quota[]>("quota", ids);
@@ -205,11 +224,13 @@ function App() {
       choices,
       classic,
       live,
+      claudeLive,
+      skin,
       tray,
       used,
     }))
       localStorage.setItem(key, JSON.stringify(v));
-  }, [theme, order, choices, classic, live, tray, used]);
+  }, [theme, order, choices, classic, live, claudeLive, skin, tray, used]);
   useEffect(() => {
     invoke<boolean>("autostart")
       .then(setAuto)
@@ -230,7 +251,7 @@ function App() {
       clearInterval(timer);
       void unlisten.then((f) => f());
     };
-  }, [choices, live]);
+  }, [choices, live, claudeLive]);
   useEffect(() => {
     if (!ticket) return;
     let alive = true;
@@ -333,6 +354,49 @@ function App() {
             ))}
           </section>
           <section>
+            <h2>自定义网页皮肤</h2>
+            <p>
+              仅导入信任的单文件
+              HTML。皮肤能读取用量和订阅额度，不能直接执行桌面命令。
+            </p>
+            <input
+              type="file"
+              accept=".html,.htm"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                if (!f) return;
+                if (f.size > 262144) return fail("皮肤不得超过 256 KiB");
+                edit(await f.text());
+              }}
+            />
+            <textarea
+              aria-label="皮肤 HTML"
+              value={draft}
+              maxLength={262144}
+              onChange={(e) => edit(e.target.value)}
+              placeholder="粘贴 HTML 或载入示例"
+            />
+            <button onClick={() => edit(example)}>载入示例</button>
+            <button
+              className="accent"
+              disabled={!draft.trim()}
+              onClick={() => {
+                setSkin(draft);
+                setSettings(false);
+              }}
+            >
+              应用皮肤
+            </button>
+            <button
+              onClick={() => {
+                setSkin("");
+                edit("");
+              }}
+            >
+              恢复原生面板
+            </button>
+          </section>
+          <section>
             <h2>订阅配额</h2>
             <p>
               启用后每 5 分钟读取。Codex 和 Claude
@@ -352,6 +416,17 @@ function App() {
                 type="checkbox"
                 checked={live}
                 onChange={(e) => setLive(e.target.checked)}
+              />
+            </label>
+            <label className="row">
+              通过 Claude Code 实时查询，失败时回退快照
+              <input
+                type="checkbox"
+                checked={claudeLive}
+                onChange={(e) => {
+                  setClaudeLive(e.target.checked);
+                  if (e.target.checked) pick({ ...choices, claude: true });
+                }}
               />
             </label>
             {order.map((id, i) => (
@@ -467,7 +542,7 @@ function App() {
             </details>
           </section>
           <section>
-            <h2>Vibe Usage Linux 0.2.0</h2>
+            <h2>Vibe Usage Linux 0.3.0</h2>
             <p>
               内置 Node {status.node} · CLI {status.version}
             </p>
@@ -495,8 +570,45 @@ function App() {
                 {busy ? "读取中…" : "⟳"}
               </button>
             </div>
+            {classic && (
+              <nav className="tabs">
+                {order.map((id) => (
+                  <button
+                    key={id}
+                    draggable
+                    onDragStart={(e) =>
+                      e.dataTransfer.setData("text/plain", id)
+                    }
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const from = e.dataTransfer.getData("text/plain");
+                      if (!order.includes(from)) return;
+                      const next = order.filter((x) => x !== from);
+                      next.splice(order.indexOf(id), 0, from);
+                      reorder(next);
+                    }}
+                    className={enabled(id) ? "" : "dim"}
+                    aria-pressed={tab === id}
+                    onClick={() => {
+                      if (!enabled(id)) return setSettings(true);
+                      setTab(id);
+                      document.getElementById("card-" + id)?.scrollIntoView({
+                        behavior: "smooth",
+                        block: "nearest",
+                        inline: "start",
+                      });
+                    }}
+                  >
+                    {names[id]}
+                    {enabled(id) && !quotas[id]?.meters.length ? " •" : ""}
+                  </button>
+                ))}
+                <button onClick={() => setSettings(true)}>⚙</button>
+              </nav>
+            )}
             <div className="providers">
-              {(selected.length >= 5 && !more
+              {(!classic && selected.length >= 5 && !more
                 ? selected.slice(0, 3)
                 : selected
               ).map((id) => (
@@ -520,7 +632,7 @@ function App() {
                 选择要显示的订阅
               </button>
             )}
-            {selected.length >= 5 && (
+            {!classic && selected.length >= 5 && (
               <button onClick={() => expand(!more)}>
                 {more ? "收起" : "其余 " + (selected.length - 3) + " 个"}
               </button>
@@ -528,6 +640,9 @@ function App() {
           </section>
           {status.linked && !ticket ? (
             <Dashboard
+              classic={classic}
+              skin={skin}
+              quotas={selected.map((id) => quotas[id]).filter(Boolean)}
               tray={tray}
               tick={tick}
               filters={filters}

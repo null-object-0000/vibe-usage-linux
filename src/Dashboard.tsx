@@ -10,13 +10,16 @@ import {
   type Filters,
   type Data,
 } from "./summary";
-import { call, stamp } from "./api";
+import { Skin } from "./Skin";
+import { call, stamp, type Quota } from "./api";
 
 function Chart({
+  classic,
   points,
   index,
   hourly,
 }: {
+  classic: boolean;
   points: [number, number[]][];
   index: number;
   hourly: boolean;
@@ -73,20 +76,37 @@ function Chart({
             strokeDasharray="3 4"
           />
         ))}
-        <path d={path + " L440 120H0Z"} fill="url(#fade)" />
-        <path
-          d={path}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinejoin="round"
-        />
-        <path
-          d={"M" + xy[i][0] + " 0V120"}
-          stroke="currentColor"
-          opacity=".28"
-        />
-        <circle cx={xy[i][0]} cy={xy[i][1]} r="3" fill="currentColor" />
+        {classic ? (
+          xy.map(([x, y], j) => (
+            <rect
+              key={j}
+              x={x - 170 / xy.length}
+              y={y}
+              width={340 / xy.length}
+              height={Math.max(1, 120 - y)}
+              rx="2"
+              fill="currentColor"
+              opacity={i === j ? 1 : 0.62}
+            />
+          ))
+        ) : (
+          <>
+            <path d={path + " L440 120H0Z"} fill="url(#fade)" />
+            <path
+              d={path}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+            <path
+              d={"M" + xy[i][0] + " 0V120"}
+              stroke="currentColor"
+              opacity=".28"
+            />
+            <circle cx={xy[i][0]} cy={xy[i][1]} r="3" fill="currentColor" />
+          </>
+        )}
       </svg>
       <div className="row">
         {[0, 0.33, 0.66, 1].map((p) => (
@@ -102,11 +122,17 @@ const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
   .toISOString()
   .slice(0, 10);
 export function Dashboard({
+  skin,
+  quotas,
+  classic,
   tick,
   tray,
   filters,
   change,
 }: {
+  skin: string;
+  quotas: Quota[];
+  classic: boolean;
   tick: number;
   tray: boolean[];
   filters: Filters;
@@ -115,6 +141,7 @@ export function Dashboard({
   const [period, periodSet] = useState("24H"),
     [dates, setDates] = useState([today, today]),
     [filtering, toggle] = useState(false);
+  const [native, restore] = useState(false);
   const [metric, select] = useState(0),
     [exact, setExact] = useState(false);
   const [report, save] = useState<{
@@ -247,33 +274,54 @@ export function Dashboard({
         <p>{error}</p>
       ) : stats && data ? (
         <>
-          <div className="metrics">
-            {metrics.map((m, i) => (
-              <button
-                key={m}
-                aria-pressed={metric === i}
-                title={format(stats.totals[i], i, true)}
-                onClick={() => {
-                  setExact(metric === i && !exact);
-                  select(i);
-                }}
-              >
-                {m}
-                <strong>
-                  {format(stats.totals[i], i, metric === i && exact)}
-                </strong>
-              </button>
-            ))}
-          </div>
-          {filters.model && <small>活跃时长和 AI 工时不按模型过滤</small>}
-          {metric === 3 && !data.activity ? (
-            <p>未能读取活跃时长</p>
+          {skin && !native ? (
+            <>
+              <Skin
+                key={data.scope}
+                scope={data.scope ?? ""}
+                html={skin}
+                period={period}
+                stats={stats}
+                activity={data.activity}
+                span={report!.span}
+                quotas={quotas}
+                setPeriod={periodSet}
+                restore={() => restore(true)}
+              />
+              <button onClick={() => restore(true)}>显示原生面板</button>
+            </>
           ) : (
-            <Chart
-              points={stats.points}
-              hourly={report!.span.hourly}
-              index={metric}
-            />
+            <>
+              <div className="metrics">
+                {metrics.map((m, i) => (
+                  <button
+                    key={m}
+                    aria-pressed={metric === i}
+                    title={format(stats.totals[i], i, true)}
+                    onClick={() => {
+                      setExact(metric === i && !exact);
+                      select(i);
+                    }}
+                  >
+                    {m}
+                    <strong>
+                      {format(stats.totals[i], i, metric === i && exact)}
+                    </strong>
+                  </button>
+                ))}
+              </div>
+              {filters.model && <small>活跃时长和 AI 工时不按模型过滤</small>}
+              {metric === 3 && !data.activity ? (
+                <p>未能读取活跃时长</p>
+              ) : (
+                <Chart
+                  classic={classic}
+                  points={stats.points}
+                  hourly={report!.span.hourly}
+                  index={metric}
+                />
+              )}
+            </>
           )}
           <details>
             <summary>详情</summary>

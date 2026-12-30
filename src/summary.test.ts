@@ -28,7 +28,7 @@ it("counts both cache writes in input and only reads as cache", () => {
   const s = summarize(data, { source: "codex" }, span);
   expect(s.totals).toEqual([1, 32, 11, 75]);
   expect(s.tokens).toEqual([12, 7, 2, 11]);
-  expect(s.points.at(-1)?.[1]).toEqual(s.totals);
+  expect(s.points.at(-1)?.[1].slice(0, 4)).toEqual(s.totals);
 });
 it("uses the server union and preserves an unavailable duration", () => {
   expect(summarize(data, {}, span).totals[3]).toBe(75);

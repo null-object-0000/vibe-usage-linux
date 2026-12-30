@@ -78,3 +78,32 @@ test("background tick leaves a configured external CLI service alone", (t) => {
   assert.equal(run("tick"), false);
   assert.equal(readFileSync(file, "utf8"), original);
 });
+test("Claude subprocess sends only initialization and a usage query", (t) => {
+  const { home } = sandbox(t);
+  const program = join(home, "claude");
+  writeFileSync(
+    program,
+    `#!${runtime}/node
+ const readline=require('node:readline').createInterface({input:process.stdin})
+ readline.on('line',s=>{
+ const q=JSON.parse(s)
+ if(q.type!=='control_request'||!['get_usage','initialize'].includes(q.request.subtype))process.exit(1)
+ const response=q.request.subtype==='initialize'?{account:{subscriptionType:'Max'}}:{rate_limits:{seven_day:{utilization:22,resets_at:'2028-01-01'}}}
+ console.log(JSON.stringify({type:'control_response',response:{subtype:'success',request_id:q.request_id,response}}))
+ })`,
+    { mode: 0o700 },
+  );
+  const raw = execFileSync(
+    join(runtime, "node"),
+    [join(runtime, "bridge.mjs"), "claude"],
+    {
+      input: "null",
+      encoding: "utf8",
+      timeout: 8000,
+      env: { HOME: home, PATH: home, HTTPS_PROXY: "http://localhost:3128" },
+    },
+  );
+  const q = JSON.parse(raw.split("VUL:").at(-1)).result;
+  assert.equal(q?.planLabel, "Max");
+  assert.equal(q?.meters[0].utilization, 22);
+});

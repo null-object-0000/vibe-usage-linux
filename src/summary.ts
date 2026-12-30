@@ -17,6 +17,7 @@ export type Bucket = Record<Dimension, string> & {
   cacheCreation1hTokens?: number;
 };
 export type Data = {
+  scope?: string;
   buckets: Bucket[];
   names?: { sources?: Record<string, string>; models?: Record<string, string> };
   activity: null | {
@@ -66,7 +67,7 @@ export function summarize(
     return +date;
   }
   for (let t = key(span.from); t <= span.to;) {
-    points.set(t, [0, 0, 0, 0]);
+    points.set(t, [0, 0, 0, 0, 0, 0]);
     const date = new Date(t);
     t = span.hourly ? t + 3600000 : date.setDate(date.getDate() + 1);
   }
@@ -91,6 +92,10 @@ export function summarize(
       return a + n;
     }, 0);
     const point = points.get(key(Date.parse(b.bucketStart)));
+    if (point) {
+      point[4] += values[0];
+      point[5] += values[1] + values[2];
+    }
     [Number(b.estimatedCost) || 0, sum, values[3]].forEach((n, i) => {
       totals[i] += n;
       if (point) point[i] += n;

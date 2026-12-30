@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   readFileSync,
   writeFileSync,
@@ -28,9 +29,7 @@ import { query, claude, shouldSync } from "./core.mjs";
 import { desktopProxy } from "./proxy.mjs";
 import { setupEnvProxy } from "./cli/src/env-proxy.js";
 import { setupSystemProxy } from "./cli/src/system-route.js";
-const routed = desktopProxy();
-setupEnvProxy();
-setupSystemProxy();
+
 const home = homedir(),
   base = join(
     process.env.XDG_DATA_HOME || join(home, ".local/share"),
@@ -203,7 +202,14 @@ async function dashboard(opts) {
     get(activity).catch(() => null),
   ]);
   if (!Array.isArray(data.buckets)) throw Error("无法识别服务器数据");
-  return { buckets: data.buckets, names: data.names, activity: time };
+  return {
+    scope: createHash("sha256")
+      .update(JSON.stringify([server, config.apiKey]))
+      .digest("hex"),
+    buckets: data.buckets,
+    names: data.names,
+    activity: time,
+  };
 }
 function sync(manual) {
   if (!linked) return false;
@@ -274,6 +280,8 @@ async function main(action, payload) {
     case "check":
       await checkForUpdate({ dir, now: payload === true });
       return true;
+    case "claude":
+      return (await import("./claude.mjs")).liveClaude();
     case "codex":
       return (await import("./codex.mjs")).liveCodex();
     case "quota": {
@@ -311,8 +319,36 @@ async function main(action, payload) {
   }
 }
 const action = process.argv[2];
+const payload = JSON.parse(readFileSync(0, "utf8"));
+const domains = {
+  codex: ["https://chatgpt.com/", "https://auth.openai.com/"],
+  claude: ["https://api.anthropic.com/"],
+  check: ["https://registry.npmjs.org/@vibe-cafe/vibe-usage/latest"],
+  usage: [server + "/api/usage", server + "/api/usage/activity"],
+  login: [server + "/api/usage/device/code"],
+  poll: [server + "/api/usage/device/poll"],
+  tick: [server + "/api/usage/ingest"],
+  sync: [server + "/api/usage/ingest"],
+  cursor: ["https://api2.cursor.sh/"],
+  doctor: [server, "https://registry.npmjs.org/"],
+};
+const providers = {
+  "kimi-code": "https://api.kimi.com/",
+  cursor: "https://api2.cursor.sh/",
+  grok: "https://cli-chat-proxy.grok.com/",
+  zcode: "https://api.z.ai/",
+  antigravity: "https://daily-cloudcode-pa.googleapis.com/",
+  "opencode-go": "https://opencode.ai/",
+};
+const targets =
+  action === "quota"
+    ? payload.map((id) => providers[id]).filter(Boolean)
+    : (domains[action] ?? []);
+const routed = desktopProxy(process.env, undefined, targets);
+setupEnvProxy();
+setupSystemProxy();
 try {
-  const result = await main(action, JSON.parse(readFileSync(0, "utf8")));
+  const result = await main(action, payload);
   process.stdout.write("\nVUL:" + JSON.stringify({ result }));
 } catch (e) {
   const errors = {

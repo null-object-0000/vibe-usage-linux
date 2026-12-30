@@ -58,3 +58,74 @@ test("uses GNOME HTTPS route in desktop sessions without shell variables", () =>
     true,
   );
 });
+
+import { pacRoute } from "../desktop/proxy.mjs";
+import { parseReply } from "../src-tauri/runtime/claude.mjs";
+test("PAC preserves DIRECT and rejects ambiguous routes or failures", () => {
+  const env = {};
+  assert.ok(
+    pacRoute(
+      env,
+      ["a"],
+      () => "file:///mock",
+      () => "direct://",
+    ),
+  );
+  assert.deepEqual(env, {});
+  assert.equal(
+    pacRoute(
+      env,
+      ["a", "b"],
+      () => "file:///mock",
+      (_, url) => url,
+    ),
+    false,
+  );
+  assert.equal(
+    pacRoute(
+      env,
+      ["a"],
+      () => "file:///mock",
+      () => {
+        throw Error();
+      },
+    ),
+    false,
+  );
+  assert.ok(
+    pacRoute(
+      env,
+      ["a"],
+      () => "file:///mock",
+      () => "http://localhost:3128",
+    ),
+  );
+  assert.equal(env.HTTPS_PROXY, "http://localhost:3128");
+});
+test("Claude control response retains windows but omits account details", () => {
+  const result = parseReply(
+    {
+      email: "private",
+      rate_limits: {
+        five_hour: { utilization: 35, resets_at: "2027-01-01T00:00:00Z" },
+        limits: [
+          {
+            group: "weekly",
+            scope: { model: { display_name: "Opus" } },
+            percent: 12,
+            resets_at: 1800000000,
+          },
+        ],
+      },
+    },
+    "Pro",
+  );
+  assert.equal(result.source, "live");
+  assert.equal(result.planLabel, "Pro");
+  assert.deepEqual(
+    result.meters.map((x) => x.utilization),
+    [35, 12],
+  );
+  assert.ok(!JSON.stringify(result).includes("private"));
+  assert.equal(parseReply({}), null);
+});
