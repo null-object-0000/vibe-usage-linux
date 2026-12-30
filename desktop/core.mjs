@@ -14,7 +14,9 @@ export function query({ from, to, hourly, filters = {} }) {
   const usage = "/api/usage?" + q;
   q.set("granularity", hourly ? "hour" : "day");
   for (const key of ["source", "hostname", "project"])
-    if (filters[key]) q.set(key, filters[key]);
+    if (Array.isArray(filters[key])) {
+      for (const v of filters[key]) q.append(key, v);
+    } else if (filters[key]) q.set(key, filters[key]);
   return { usage, activity: "/api/usage/activity?" + q };
 }
 export function claude(profile) {

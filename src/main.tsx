@@ -1,3 +1,5 @@
+import { Sources } from "./Sources";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -126,7 +128,7 @@ function App() {
   const enabled = (id: string, s = status) =>
     choices[id] ?? (id === "codex" || (id === "claude" && !!s?.claude));
   const selected = order.filter((id) => enabled(id));
-  async function load() {
+  async function load(only?: string) {
     const n = ++seq.current;
     const [s, snapshot] = await Promise.all([
       call<Status>("status"),
@@ -149,15 +151,20 @@ function App() {
         })),
       };
     if (s.claude) local.claude = s.claude;
-    setQuotas((prev) => ({
-      ...prev,
-      ...local,
-      codex: local.codex,
-      claude: local.claude,
-    }));
+    if (!only)
+      setQuotas((prev) => ({
+        ...prev,
+        ...local,
+        codex: local.codex,
+        claude: local.claude,
+      }));
     await Promise.all(
       ["codex", "claude"].map(async (id) => {
-        if (!(id === "codex" ? live : claudeLive) || !enabled(id, s)) return;
+        if (only && id !== only) return;
+        if (!(id === "codex" ? live : claudeLive) || !enabled(id, s)) {
+          if (only === id) setQuotas((prev) => ({ ...prev, [id]: local[id] }));
+          return;
+        }
         const current = await call<Quota | null>(id).catch(() => null);
         if (seq.current !== n) return;
         if (current) local[id] = current;
@@ -175,14 +182,16 @@ function App() {
       }),
     );
     if (seq.current !== n) return;
-    const ids = s.products.filter((x) => enabled(x.id, s)).map((x) => x.id);
+    const ids = s.products
+      .filter((x) => (!only || only === x.id) && enabled(x.id, s))
+      .map((x) => x.id);
     if (ids.length) {
       const results = await call<Quota[]>("quota", ids);
       if (seq.current === n)
-        setQuotas({
-          ...local,
+        setQuotas((prev) => ({
+          ...(only ? prev : local),
           ...Object.fromEntries(results.map((q) => [q.id, q])),
-        });
+        }));
     }
   }
   async function act(action: string, payload: unknown = null) {
@@ -190,6 +199,10 @@ function App() {
     setBusy(action);
     fail("");
     try {
+      if (action === "quotaOnly") {
+        await load(typeof payload === "string" ? payload : undefined);
+        return;
+      }
       if (action === "login") login(await call("login", payload));
       else if (action === "doctor")
         show(JSON.stringify(await call("doctor"), null, 2));
@@ -378,6 +391,17 @@ function App() {
             />
             <button onClick={() => edit(example)}>载入示例</button>
             <button
+              disabled={!draft.trim()}
+              onClick={() =>
+                act("preview", {
+                  html: draft,
+                  quotas: selected.map((id) => quotas[id]).filter(Boolean),
+                })
+              }
+            >
+              独立预览
+            </button>
+            <button
               className="accent"
               disabled={!draft.trim()}
               onClick={() => {
@@ -474,6 +498,7 @@ function App() {
               </div>
             ))}
           </section>
+          <Sources linked={status.linked} />
           <section>
             <h2>数据同步 · {sync}</h2>
             <p>
@@ -542,7 +567,7 @@ function App() {
             </details>
           </section>
           <section>
-            <h2>Vibe Usage Linux 0.3.0</h2>
+            <h2>Vibe Usage Linux 0.4.0</h2>
             <p>
               内置 Node {status.node} · CLI {status.version}
             </p>
@@ -640,9 +665,78 @@ function App() {
           </section>
           {status.linked && !ticket ? (
             <Dashboard
+              used={used}
+              sync={{
+                state:
+                  busy === "sync"
+                    ? "syncing"
+                    : last && last.result !== "success"
+                      ? "failed"
+                      : "idle",
+                lastSuccessAt:
+                  [...status.history]
+                    .reverse()
+                    .find((h) => h.result === "success")?.endedAt ?? null,
+              }}
+              onAction={(name, args) => {
+                if (busy) return false;
+                switch (name) {
+                  case "syncUsage":
+                    void act("sync");
+                    break;
+                  case "refreshQuotas":
+                    void act(
+                      "quotaOnly",
+                      args.provider === "claude-code"
+                        ? "claude"
+                        : args.provider,
+                    );
+                    break;
+                  case "openWeb":
+                    void act(
+                      "web",
+                      args.id === "leaderboard" ? "rank" : "usage",
+                    );
+                    break;
+                  case "openSettings":
+                    setSettings(true);
+                    requestAnimationFrame(() => {
+                      const i =
+                        (
+                          {
+                            skins: 1,
+                            quotas: 2,
+                            sources: 3,
+                            directories: 3,
+                            sync: 4,
+                            about: 5,
+                          } as Record<string, number>
+                        )[args.page] ?? 0;
+                      document
+                        .querySelectorAll("main section")
+                        [i]?.scrollIntoView();
+                    });
+                    break;
+                  case "quit":
+                    void call("quit");
+                    break;
+                  default:
+                    return false;
+                }
+                return true;
+              }}
               classic={classic}
               skin={skin}
-              quotas={selected.map((id) => quotas[id]).filter(Boolean)}
+              quotas={selected.map(
+                (id) =>
+                  quotas[id] ?? {
+                    id,
+                    status: "no_data",
+                    source: "",
+                    meters: [],
+                    fetchedAt: "",
+                  },
+              )}
               tray={tray}
               tick={tick}
               filters={filters}
@@ -705,4 +799,30 @@ function App() {
     </main>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+function Preview() {
+  const [draft, set] = useState<{ html: string; quotas: Quota[] }>();
+  const [filters, change] = useState<Filters>({});
+  useEffect(() => {
+    call<{ html: string; quotas: Quota[] }>("previewData").then(set);
+  }, []);
+  return (
+    <main>
+      <header>皮肤预览 · 不会修改当前皮肤</header>
+      {draft && (
+        <Dashboard
+          preview
+          skin={draft.html}
+          quotas={draft.quotas}
+          classic={false}
+          tick={0}
+          tray={[]}
+          filters={filters}
+          change={change}
+        />
+      )}
+    </main>
+  );
+}
+createRoot(document.getElementById("root")!).render(
+  getCurrentWebviewWindow().label === "preview" ? <Preview /> : <App />,
+);

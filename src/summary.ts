@@ -5,7 +5,7 @@ export const dimensions = {
   project: "项目",
 };
 export type Dimension = keyof typeof dimensions;
-export type Filters = Partial<Record<Dimension, string>>;
+export type Filters = Partial<Record<Dimension, string | string[]>>;
 export type Bucket = Record<Dimension, string> & {
   bucketStart: string;
   estimatedCost: number;
@@ -24,7 +24,12 @@ export type Data = {
     activeSeconds: number;
     workSeconds: number;
     parallel?: number;
-    series: { periodStart: string; activeSeconds: number }[];
+    since?: string;
+    series: {
+      periodStart: string;
+      activeSeconds: number;
+      workSeconds?: number;
+    }[];
   };
 };
 export const metrics = ["费用", "Token", "缓存", "活跃"];
@@ -67,7 +72,7 @@ export function summarize(
     return +date;
   }
   for (let t = key(span.from); t <= span.to;) {
-    points.set(t, [0, 0, 0, 0, 0, 0]);
+    points.set(t, [0, 0, 0, 0, 0, 0, 0]);
     const date = new Date(t);
     t = span.hourly ? t + 3600000 : date.setDate(date.getDate() + 1);
   }
@@ -75,10 +80,11 @@ export function summarize(
   const groups = new Map<Dimension, Map<string, number>>();
   for (const d of Object.keys(dimensions) as Dimension[])
     groups.set(d, new Map());
+  const costs = new Map<Dimension, Map<string, number>>();
+  for (const d of groups.keys()) costs.set(d, new Map());
   const tokens = [0, 0, 0, 0];
   for (const b of data.buckets) {
-    if (Object.entries(filters).some(([k, v]) => v && b[k as Dimension] !== v))
-      continue;
+    if (!matches(b, filters)) continue;
     const values = [
       (b.inputTokens || 0) +
         (b.cacheCreation5mTokens || 0) +
@@ -101,15 +107,31 @@ export function summarize(
       if (point) point[i] += n;
     });
     for (const [k, g] of groups) {
-      const name = b[k] || "未知";
+      const name =
+        k === "model" ? (data.names?.models?.[b.model] ?? b.model) : b[k];
+      const amounts = costs.get(k)!;
+      amounts.set(
+        name,
+        (amounts.get(name) ?? 0) + (Number(b.estimatedCost) || 0),
+      );
       g.set(name, (g.get(name) || 0) + sum);
     }
   }
   for (const s of data.activity?.series ?? []) {
     const p = points.get(key(Date.parse(s.periodStart)));
-    if (p) p[3] += s.activeSeconds;
+    if (p) {
+      p[3] += s.activeSeconds;
+      p[6] += s.workSeconds ?? 0;
+    }
   }
-  return { totals, tokens, groups, points: [...points] };
+  const rows = [...points];
+  const series: typeof rows = [];
+  for (const [i, row] of rows.entries()) {
+    if (rows.length <= 60 || span.hourly || !i || (rows.length - i) % 7 === 0)
+      series.push(row);
+    else row[1].forEach((v, j) => (series.at(-1)![1][j] += v));
+  }
+  return { totals, tokens, groups, costs, points: series };
 }
 export function format(n: number, i: number, exact = false) {
   if (!Number.isFinite(n)) return "—";
@@ -126,4 +148,94 @@ export function format(n: number, i: number, exact = false) {
     notation: exact ? "standard" : "compact",
     maximumFractionDigits: 1,
   });
+}
+
+export function matches(b: Bucket, f: Filters) {
+  return Object.entries(f).every(([k, v]) =>
+    Array.isArray(v)
+      ? !v.length || v.includes(b[k as Dimension])
+      : !v || v === b[k as Dimension],
+  );
+}
+const mapping = {
+  tools: "source",
+  models: "model",
+  terminals: "hostname",
+} as const;
+export function skinData(
+  data: Data,
+  filters: Filters,
+  stats: ReturnType<typeof summarize>,
+) {
+  const display = (d: Dimension, v: string) =>
+    d === "model" ? (data.names?.models?.[v] ?? v) : v;
+  const options: Record<string, { id: string; name: string }[]> = {},
+    selected: Record<string, string[]> = {};
+  for (const [key, d] of Object.entries(mapping)) {
+    const values = filters[d];
+    selected[key] = [
+      ...new Set(
+        (Array.isArray(values) ? values : values ? [values] : []).map((v) =>
+          display(d, v),
+        ),
+      ),
+    ];
+    options[key] = [...new Set(data.buckets.map((b) => display(d, b[d])))]
+      .map((id) => ({
+        id,
+        name:
+          (d === "source" ? (data.names?.sources?.[id] ?? id) : id) || "未知",
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+  const rankings: Record<string, object[]> = {};
+  for (const [key, d] of Object.entries({
+    ...mapping,
+    projects: "project",
+  } as const)) {
+    rankings[key.slice(0, -1)] = [...stats.groups.get(d)!]
+      .map(([id, tokens]) => {
+        const costUsd = stats.costs.get(d)!.get(id) ?? 0;
+        return {
+          id,
+          name:
+            (d === "source" ? (data.names?.sources?.[id] ?? id) : id) || "未知",
+          costUsd,
+          tokens,
+          costShare: stats.totals[0] ? costUsd / stats.totals[0] : 0,
+          tokenShare: stats.totals[1] ? tokens / stats.totals[1] : 0,
+        };
+      })
+      .sort(
+        (a, b) =>
+          b.costUsd - a.costUsd ||
+          b.tokens - a.tokens ||
+          a.id.localeCompare(b.id),
+      );
+  }
+  return { options, filters: selected, rankings };
+}
+export function parseSelection(
+  data: Data,
+  current: Filters,
+  args: Record<string, unknown>,
+) {
+  const next = { ...current };
+  for (const [key, list] of Object.entries(args)) {
+    if (!Object.hasOwn(mapping, key) || !Array.isArray(list)) return null;
+    const d = mapping[key as keyof typeof mapping];
+    const label = (v: string) =>
+      d === "model" ? (data.names?.models?.[v] ?? v) : v;
+    const raw = current[d];
+    const valid = [
+      ...new Set([
+        ...data.buckets.map((b) => b[d]),
+        ...(Array.isArray(raw) ? raw : raw ? [raw] : []),
+      ]),
+    ];
+    if (list.some((id) => !valid.some((v) => label(v) === id))) return null;
+    if (list.length) next[d] = valid.filter((v) => list.includes(label(v)));
+    else delete next[d];
+  }
+  return next;
 }

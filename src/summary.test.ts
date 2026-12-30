@@ -41,3 +41,38 @@ it("includes both custom dates and rejects reversed bounds", () => {
   );
   expect(() => range("自定义", dates.reverse(), now)).toThrow();
 });
+
+import { skinData, parseSelection } from "./summary";
+it("merges display models, ranks by cost and accepts multi-select atomically", () => {
+  const d = {
+    ...data,
+    names: { models: { m: "Model", alias: "Model" } },
+    buckets: [b, { ...b, model: "alias", source: "other", estimatedCost: 3 }],
+  };
+  const info = skinData(d, {}, summarize(d, {}, span));
+  expect(info.rankings.model).toEqual([
+    {
+      id: "Model",
+      name: "Model",
+      costUsd: 4,
+      tokens: 64,
+      costShare: 1,
+      tokenShare: 1,
+    },
+  ]);
+  expect(info.rankings.tool[0]).toMatchObject({ id: "other", costShare: 0.75 });
+  const f = parseSelection(
+    d,
+    {},
+    { models: ["Model"], tools: ["other", "codex"] },
+  )!;
+  expect(summarize(d, f, span).totals[1]).toBe(64);
+  expect(parseSelection(d, f, { tools: [], terminals: ["bad"] })).toBeNull();
+  expect(f.model).toEqual(["m", "alias"]);
+});
+it("groups 90 calendar days into weeks anchored at the last day", () => {
+  const daily = range("90D", [], now);
+  const report = summarize(data, {}, daily);
+  expect(report.points).toHaveLength(13);
+  expect(report.points.at(-1)?.[1][1]).toBe(64);
+});

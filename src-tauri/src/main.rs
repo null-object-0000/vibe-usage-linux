@@ -3,13 +3,44 @@ use tauri::{menu::MenuBuilder, tray::TrayIconBuilder, AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
 
 mod runtime;
+static PREVIEW: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
 
 #[tauri::command]
 async fn desktop(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     action: String,
     payload: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    if window.label() == "preview" {
+        return match action.as_str() {
+            "previewData" => Ok(PREVIEW.lock().unwrap().clone().unwrap_or_default()),
+            "usage" => {
+                tauri::async_runtime::spawn_blocking(move || runtime::call("usage", payload))
+                    .await
+                    .map_err(|e| e.to_string())?
+            }
+            _ => Err("预览窗口只读".into()),
+        };
+    }
+    if action == "preview" {
+        *PREVIEW.lock().unwrap() = Some(payload);
+        if let Some(view) = app.get_webview_window("preview") {
+            view.reload().map_err(|e| e.to_string())?;
+            let _ = view.set_focus();
+        } else {
+            tauri::WebviewWindowBuilder::new(
+                &app,
+                "preview",
+                tauri::WebviewUrl::App("index.html?preview".into()),
+            )
+            .title("皮肤预览 · Vibe Usage")
+            .inner_size(540., 620.)
+            .build()
+            .map_err(|e| e.to_string())?;
+        }
+        return Ok(true.into());
+    }
     if action == "title" {
         let text = payload.as_str().unwrap_or_default();
         if text.len() > 48 || text.chars().any(char::is_control) {
@@ -96,6 +127,12 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "preview" {
+                if matches!(event, tauri::WindowEvent::Destroyed) {
+                    *PREVIEW.lock().unwrap() = None
+                }
+                return;
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.hide().is_ok() {
                     api.prevent_close()

@@ -9,7 +9,8 @@ import {
 } from "node:fs";
 import { join, dirname } from "node:path";
 import { homedir, hostname } from "node:os";
-import { execFileSync } from "node:child_process";
+import { EXTRA_ROOT_SOURCES } from "./cli/src/extra-roots.js";
+import { execFile, execFileSync } from "node:child_process";
 import { loadConfig, saveConfig, getConfigPath } from "./cli/src/config.js";
 import { currentApiUrl, isPlaintextRemoteApiUrl } from "./cli/src/api-url.js";
 import { getJson, requestDeviceCode, pollDeviceCode } from "./cli/src/api.js";
@@ -192,14 +193,40 @@ async function poll() {
   rmSync(pending, { force: true });
   return true;
 }
+// A CLI child has one proxy environment. Split independent operations when PAC
+// selects different routes, including requests to distinct paths on one host.
+function separate(command, args) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      process.execPath,
+      [import.meta.filename, command],
+      { timeout: 150000, maxBuffer: 32 * 1024 * 1024 },
+      (err, out) => {
+        if (err) return reject(err);
+        try {
+          const reply = JSON.parse(out.split("\nVUL:").at(-1));
+          if (reply.error) reject(Error(reply.error));
+          else resolve(reply.result);
+        } catch (e) {
+          reject(e);
+        }
+      },
+    );
+    child.stdin.on("error", reject);
+    child.stdin.end(JSON.stringify(args));
+  });
+}
 async function dashboard(opts) {
   if (!linked) throw Error("请先登录");
   const { usage, activity } = query(opts);
   const get = (path) =>
     getJson(server, config.apiKey, path, { timeoutMs: 30000 });
+  if (action === "activity") return get(activity);
   const [data, time] = await Promise.all([
     get(usage),
-    get(activity).catch(() => null),
+    (action === "buckets" ? Promise.resolve(null) : get(activity)).catch(
+      () => null,
+    ),
   ]);
   if (!Array.isArray(data.buckets)) throw Error("无法识别服务器数据");
   return {
@@ -228,14 +255,73 @@ function sync(manual) {
   return true;
 }
 async function main(action, payload) {
+  if (!routed && action === "usage") {
+    const [report, time] = await Promise.all([
+      separate("buckets", payload),
+      separate("activity", payload).catch(() => null),
+    ]);
+    return { ...report, activity: time };
+  }
+  if (!routed && action === "quota" && payload.length > 1) {
+    return (
+      await Promise.all(
+        [...new Set(payload.filter((id) => Object.hasOwn(providers, id)))].map(
+          (id) =>
+            separate("quota", [id]).catch(() => [
+              {
+                id,
+                status: "unsupported",
+                message: "代理或额度查询不可用",
+                meters: [],
+              },
+            ]),
+        ),
+      )
+    ).flat();
+  }
   if (
     !routed &&
-    !["status", "web", "auto", "takeover", "restore", "cancel"].includes(action)
+    ![
+      "sources",
+      "status",
+      "web",
+      "auto",
+      "takeover",
+      "restore",
+      "cancel",
+    ].includes(action)
   )
     throw Error("无法跟随桌面代理");
   switch (action) {
     case "status":
       return status();
+    case "sources": {
+      if (payload) {
+        const { source, path, remove } = payload;
+        if (
+          !linked ||
+          !EXTRA_ROOT_SOURCES.includes(source) ||
+          typeof path !== "string" ||
+          !/^([~])?\//.test(path) ||
+          typeof remove !== "boolean"
+        )
+          throw Error("目录参数无效");
+        launch(cli, [
+          "config",
+          remove ? "remove-root" : "add-root",
+          source,
+          path,
+        ]);
+      }
+      return {
+        supported: EXTRA_ROOT_SOURCES,
+        roots: JSON.parse(launch(cli, ["config", "roots"])),
+        sources: JSON.parse(launch(cli, ["source", "discover", "--json"]))
+          .sources,
+      };
+    }
+    case "activity":
+    case "buckets":
     case "usage":
       return dashboard(payload);
     case "login":
@@ -344,14 +430,25 @@ const targets =
   action === "quota"
     ? payload.map((id) => providers[id]).filter(Boolean)
     : (domains[action] ?? []);
-const routed = desktopProxy(process.env, undefined, targets);
-setupEnvProxy();
-setupSystemProxy();
+let routed = false;
 try {
+  let addresses = targets;
+  if (["usage", "activity", "buckets"].includes(action)) {
+    const paths = query(payload);
+    addresses = (
+      action === "usage"
+        ? [paths.usage, paths.activity]
+        : [action === "activity" ? paths.activity : paths.usage]
+    ).map((path) => new URL(path, server).href);
+  }
+  routed = desktopProxy(process.env, undefined, addresses);
+  setupEnvProxy();
+  setupSystemProxy();
   const result = await main(action, payload);
   process.stdout.write("\nVUL:" + JSON.stringify({ result }));
 } catch (e) {
   const errors = {
+    sources: "目录操作失败，请检查目录类型、路径和读取权限",
     usage: "读取失败，请检查网络与账号",
     login: "无法发起登录，请检查网络与浏览器",
     poll: "审批未通过或验证超时",

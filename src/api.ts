@@ -17,7 +17,14 @@ export type Quota = {
   source: string;
   message?: string;
   pauseReason?: string;
-  meters: { label: string; utilization: number; resetsAt?: string }[];
+  meters: {
+    id?: string;
+    windowSeconds?: number;
+    breakdown?: { label: string; utilization: number }[];
+    label: string;
+    utilization: number;
+    resetsAt?: string;
+  }[];
 };
 export type Status = {
   linked: boolean;

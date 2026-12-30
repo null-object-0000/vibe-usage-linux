@@ -123,6 +123,10 @@ const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
   .slice(0, 10);
 export function Dashboard({
   skin,
+  preview = false,
+  onAction,
+  used = false,
+  sync,
   quotas,
   classic,
   tick,
@@ -131,6 +135,10 @@ export function Dashboard({
   change,
 }: {
   skin: string;
+  preview?: boolean;
+  onAction?: (name: string, args: Record<string, string>) => boolean;
+  used?: boolean;
+  sync?: object;
   quotas: Quota[];
   classic: boolean;
   tick: number;
@@ -170,15 +178,16 @@ export function Dashboard({
   }, [period, dates, tick, filters]);
   const data = report?.data;
   const stats = report && summarize(report.data, filters, report.span);
+  const allStats = report && summarize(report.data, {}, report.span);
   const title =
-    stats && !error
+    allStats && !error
       ? tray
-          .map((v, i) => (v ? format(stats.totals[i], i) : ""))
+          .map((v, i) => (v ? format(allStats.totals[i], i) : ""))
           .filter(Boolean)
           .join(" · ")
       : "";
   useEffect(() => {
-    void call("title", title);
+    if (!preview) void call("title", title);
   }, [title]);
   const name = (d: Dimension, v: string) =>
     (d === "source"
@@ -219,13 +228,24 @@ export function Dashboard({
             <select
               key={d}
               aria-label={dimensions[d]}
+              multiple={Array.isArray(filters[d])}
               value={filters[d] || ""}
-              onChange={(e) => change({ ...filters, [d]: e.target.value })}
+              onChange={(e) =>
+                change({
+                  ...filters,
+                  [d]: e.target.multiple
+                    ? Array.from(
+                        e.target.selectedOptions,
+                        (o) => o.value,
+                      ).filter(Boolean)
+                    : e.target.value,
+                })
+              }
             >
               <option value="">全部{dimensions[d]}</option>
               {[
                 ...new Set([
-                  filters[d],
+                  ...[filters[d]].flat(),
                   ...(data?.buckets.map((b) => b[d]) ?? []),
                 ]),
               ]
@@ -278,6 +298,14 @@ export function Dashboard({
             <>
               <Skin
                 key={data.scope}
+                data={data}
+                filters={filters}
+                change={change}
+                setDates={setDates}
+                preview={preview}
+                onAction={onAction}
+                used={used}
+                sync={sync}
                 scope={data.scope ?? ""}
                 html={skin}
                 period={period}
@@ -288,7 +316,9 @@ export function Dashboard({
                 setPeriod={periodSet}
                 restore={() => restore(true)}
               />
-              <button onClick={() => restore(true)}>显示原生面板</button>
+              {!preview && (
+                <button onClick={() => restore(true)}>显示原生面板</button>
+              )}
             </>
           ) : (
             <>
@@ -347,7 +377,17 @@ export function Dashboard({
                     <button
                       key={v}
                       className="row line"
-                      onClick={() => change({ ...filters, [d]: v })}
+                      onClick={() =>
+                        change({
+                          ...filters,
+                          [d]:
+                            d === "model"
+                              ? data.buckets
+                                  .filter((b) => name("model", b.model) === v)
+                                  .map((b) => b.model)
+                              : v,
+                        })
+                      }
                     >
                       <span>{name(d, v)}</span>
                       {format(n, 1)}

@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { names, type Quota } from "./api";
-import type { summarize, range, Data } from "./summary";
+import {
+  skinData,
+  parseSelection,
+  type Filters,
+  type summarize,
+  type range,
+  type Data,
+} from "./summary";
 
 export const example = `<!doctype html><style>
 body{margin:0;padding:22px;background:#112e2b;color:#b4f5d6;font:14px system-ui;border-radius:16px}
@@ -15,6 +22,14 @@ document.querySelector('#tokens').textContent=usage.total.tokens.toLocaleString(
 
 type Props = {
   scope: string;
+  data: Data;
+  filters: Filters;
+  change: (f: Filters) => void;
+  setDates: (d: string[]) => void;
+  preview: boolean;
+  used: boolean;
+  sync?: object;
+  onAction?: (name: string, args: Record<string, string>) => boolean;
   html: string;
   quotas: Quota[];
   period: string;
@@ -31,21 +46,47 @@ const periods: Record<string, string> = {
   "30d": "30D",
   "90d": "90D",
 };
-function snapshot({ stats, period, quotas, span, activity }: Props) {
+const cooldown = new Map<string, number>();
+function snapshot({
+  stats,
+  period,
+  quotas,
+  span,
+  activity,
+  data,
+  filters,
+  used,
+  sync,
+}: Props) {
   const [costUsd, tokens, cached] = stats.totals;
   const now = Date.now();
   const current = {
     id: Object.keys(periods).find((k) => periods[k] === period) ?? "custom",
     start: new Date(span.from),
-    end: new Date(span.to),
-    granularity: span.hourly ? "hour" : "day",
+    end: new Date(Math.min(span.to + 1, now)),
+    granularity: span.hourly
+      ? "hour"
+      : span.to - span.from >= 60 * 86400000
+        ? "week"
+        : "day",
   };
   return {
-    meta: { generatedAt: new Date() },
-    app: { platform: "linux" },
+    meta: {
+      generatedAt: new Date(),
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      appearance: getComputedStyle(document.documentElement).colorScheme,
+      quotaDisplayMode: used ? "used" : "remaining",
+      cnyPerUsd: 7,
+      appVersion: "0.4.0",
+    },
+    sync: sync ?? { state: "idle", lastSuccessAt: null },
+    app: { platform: "linux", updateAvailable: false, updateVersion: null },
     account: { linked: true },
     usage: {
       period: current,
+      ...skinData(data, filters, stats),
+      loading: false,
+      error: null,
       figures: "fresh",
       figuresPeriod: current,
       total: {
@@ -55,38 +96,102 @@ function snapshot({ stats, period, quotas, span, activity }: Props) {
         input: stats.tokens[0],
         output: stats.tokens[1] + stats.tokens[2],
       },
-      series: stats.points.map(([start, v], i) => ({
-        start: new Date(start),
-        end: new Date(stats.points[i + 1]?.[0] ?? span.to),
-        costUsd: v[0],
-        tokens: v[1],
-        cached: v[2],
-        input: v[4],
-        output: v[5],
-      })),
+      series: !stats.groups.get("source")?.size
+        ? []
+        : stats.points.map(([start, v], i) => ({
+            start: new Date(Math.max(start, span.from)),
+            end: new Date(stats.points[i + 1]?.[0] ?? span.to),
+            costUsd: v[0],
+            tokens: v[1],
+            cached: v[2],
+            input: v[4],
+            output: v[5],
+          })),
     },
-    activity,
-    quota: quotas.map((q) => ({
-      provider: q.id === "claude" ? "claude-code" : q.id,
-      name: names[q.id],
-      plan: q.planLabel ?? null,
-      read: {
-        source: q.source,
-        state: q.status,
-        fetchedAt: q.fetchedAt,
-        dataAsOf: q.dataAsOf ?? q.fetchedAt,
-      },
-      meters: q.meters.map((m) => ({
-        id: m.label,
-        label: m.label,
-        resetsAt: m.resetsAt,
-        utilization:
-          (m.resetsAt && Date.parse(m.resetsAt) <= now) ||
-          now - Date.parse(q.dataAsOf ?? q.fetchedAt) > 86400000
-            ? null
-            : m.utilization,
-      })),
-    })),
+    activity: {
+      available: !!activity,
+      loading: false,
+      activeSeconds: activity?.activeSeconds ?? null,
+      workSeconds: activity?.workSeconds ?? null,
+      parallel: activity?.parallel ?? null,
+      since: activity?.since ?? null,
+      series: stats.points.map(([t, v], i) => {
+        const end = stats.points[i + 1]?.[0] ?? span.to;
+        const known =
+          activity && (!activity.since || Date.parse(activity.since) < end);
+        return {
+          start: new Date(Math.max(span.from, t)),
+          end: new Date(end),
+          activeSeconds: known ? v[3] : null,
+          workSeconds: known ? v[6] : null,
+        };
+      }),
+    },
+    quota: quotas.map((q) => {
+      const all = q.meters.map((m) => {
+        const reset = Date.parse(m.resetsAt ?? "");
+        const seconds =
+          m.windowSeconds ??
+          (
+            { "5h": 18000, "7d": 604800, "1d": 86400 } as Record<string, number>
+          )[m.label] ??
+          null;
+        const expired =
+          reset <= now ||
+          now - Date.parse(q.dataAsOf ?? q.fetchedAt) > 86400000;
+        return {
+          id: m.id ?? m.label,
+          label: m.label,
+          utilization: expired ? null : m.utilization,
+          resetsAt: m.resetsAt ?? null,
+          windowSeconds: seconds,
+          expectedUtilization:
+            !expired && seconds && Number.isFinite(reset)
+              ? Math.min(100, Math.max(0, 100 - (reset - now) / seconds / 10))
+              : null,
+          breakdown: m.breakdown ?? [],
+        };
+      });
+      const peak = all
+        .filter((m) => m.utilization !== null)
+        .sort((a, b) => Number(b.utilization) - Number(a.utilization))[0];
+      return {
+        provider: q.id === "claude" ? "claude-code" : q.id,
+        name: names[q.id],
+        plan: q.planLabel ?? null,
+        read: {
+          reason: q.pauseReason ?? null,
+          refreshing: false,
+          source:
+            q.source === "local"
+              ? q.id === "codex"
+                ? "localLog"
+                : "cache"
+              : q.source || null,
+          state: q.status,
+          fetchedAt: q.fetchedAt,
+          dataAsOf: q.dataAsOf ?? q.fetchedAt,
+        },
+        tightestMeterId: peak?.id ?? null,
+        alert: {
+          tone:
+            Number(peak?.utilization) >= 95
+              ? "red"
+              : Number(peak?.utilization) >= 80
+                ? "amber"
+                : "neutral",
+          comment: null,
+        },
+        meters: all.filter(
+          (m) => q.id !== "claude" || ["5h", "7d"].includes(m.label),
+        ),
+        modelMeters:
+          q.id === "claude"
+            ? all.filter((m) => !["5h", "7d"].includes(m.label))
+            : [],
+        extraUsage: null,
+      };
+    }),
   };
 }
 export function Skin(props: Props) {
@@ -106,11 +211,18 @@ export function Skin(props: Props) {
  parent.postMessage({name,key,id,value:name==='set'?JSON.parse(JSON.stringify(value)):null},'*')
  }catch{resolve({ok:false,reason:'invalidArgs'})}
  })
- window.vibeUsage={storage:{get:key=>store("get",key),set:(key,value)=>store("set",key,value)},interfaceVersion:1,capabilities:['usage','activity','quota','meta','app','account','resizeHeight','useDefaultPanel','setPeriod'],data:null,onUpdate(fn){callbacks.add(fn);return ()=>callbacks.delete(fn)},async action(name,args={}){if(!['resizeHeight','useDefaultPanel','setPeriod'].includes(name))return {ok:false,reason:'unknownAction'};parent.postMessage({name,args},'*');return {ok:true}}}
+ const actions=['resizeHeight','useDefaultPanel','openWeb','setPeriod','setFilters','syncUsage','refreshQuotas','openSettings','checkForUpdates','quit']
+ window.vibeUsage={storage:{get:key=>store("get",key),set:(key,value)=>store("set",key,value)},interfaceVersion:1,capabilities:['usage','activity','quota','meta','app','account','sync',...actions],data:null,onUpdate(fn){callbacks.add(fn);return ()=>callbacks.delete(fn)},action(name,args={}){
+ if(!actions.includes(name))return Promise.resolve({ok:false,reason:'unknownAction'})
+ return new Promise(resolve=>{const id=++seq;pending.set(id,resolve);try{parent.postMessage({name,args,id},'*')}catch{pending.delete(id);resolve({ok:false,reason:'invalidArgs'})}})
+ }}
  addEventListener('message',e=>{if(e.source!==parent)return;if(e.data.reply){pending.get(e.data.reply)?.(e.data.result);pending.delete(e.data.reply);return}vibeUsage.data=e.data;callbacks.forEach(fn=>{try{fn(e.data)}catch{}})})
  </script>${html}`;
   const send = () =>
-    ref.current?.contentWindow?.postMessage(snapshot(props), "*");
+    ref.current?.contentWindow?.postMessage(
+      JSON.parse(JSON.stringify(snapshot(props))),
+      "*",
+    );
   useEffect(() => {
     send();
     const keyPromise = crypto.subtle
@@ -154,11 +266,110 @@ export function Skin(props: Props) {
           return respond({ ok: false, reason: "storageFull" });
         }
       }
-      if (name === "resizeHeight" && Number.isFinite(args?.height))
-        size(Math.max(150, Math.min(800, args.height)));
-      if (name === "useDefaultPanel") props.restore();
-      if (name === "setPeriod" && Object.hasOwn(periods, args?.id))
-        props.setPeriod(periods[args.id]);
+      const reply = (reason?: string) =>
+        ref.current?.contentWindow?.postMessage(
+          {
+            reply: event.data.id,
+            result: reason ? { ok: false, reason } : { ok: true },
+          },
+          "*",
+        );
+      if (!args || typeof args !== "object" || Array.isArray(args))
+        return reply("invalidArgs");
+      if (name === "resizeHeight") {
+        if (!Number.isFinite(args.height)) return reply("invalidArgs");
+        size(Math.max(200, Math.min(screen.availHeight, args.height)));
+        return reply();
+      }
+      if (props.preview || document.hidden) return reply("unavailable");
+      if (name === "useDefaultPanel") {
+        reply();
+        props.restore();
+        return;
+      }
+      if (
+        !navigator.userActivation?.isActive ||
+        document.activeElement !== ref.current
+      )
+        return reply("needsUserActivation");
+      if (name === "setPeriod") {
+        if (args.id === "custom") {
+          const dates = [args.from, args.to];
+          if (
+            dates.some(
+              (d) =>
+                typeof d !== "string" ||
+                !/^\d{4}-\d{2}-\d{2}$/.test(d) ||
+                !Number.isFinite(Date.parse(d)) ||
+                new Date(d).toISOString().slice(0, 10) !== d ||
+                new Date(d + "T00:00:00").getTime() > Date.now(),
+            ) ||
+            args.from > args.to ||
+            Date.parse(args.to) - Date.parse(args.from) >= 90 * 86400000
+          )
+            return reply("invalidArgs");
+          props.setDates(
+            dates.map((d) => (d < "2023-01-01" ? "2023-01-01" : d)),
+          );
+          props.setPeriod("自定义");
+        } else if (Object.hasOwn(periods, args.id))
+          props.setPeriod(periods[args.id]);
+        else return reply("invalidArgs");
+        return reply();
+      }
+      if (name === "setFilters") {
+        const next = parseSelection(props.data, props.filters, args);
+        if (!next) return reply("invalidArgs");
+        if (JSON.stringify(next) !== JSON.stringify(props.filters))
+          props.change(next);
+        return reply();
+      }
+      if (name === "checkForUpdates") return reply("unavailable");
+      if (name === "openWeb" && !["dashboard", "leaderboard"].includes(args.id))
+        return reply("invalidArgs");
+      if (
+        name === "openSettings" &&
+        args.page &&
+        ![
+          "general",
+          "appearance",
+          "skins",
+          "quotas",
+          "sources",
+          "sync",
+          "directories",
+          "about",
+        ].includes(args.page)
+      )
+        return reply("invalidArgs");
+      if (
+        name === "refreshQuotas" &&
+        (!props.quotas.length ||
+          (args.provider &&
+            !props.quotas.some(
+              (q) =>
+                (q.id === "claude" ? "claude-code" : q.id) === args.provider,
+            )))
+      )
+        return reply("unavailable");
+      const limited = name === "refreshQuotas" || name === "syncUsage";
+      const keys =
+        name === "refreshQuotas"
+          ? args.provider
+            ? [args.provider]
+            : props.quotas.map((q) =>
+                q.id === "claude" ? "claude-code" : q.id,
+              )
+          : [name];
+      if (
+        limited &&
+        keys.some((key) => Date.now() - (cooldown.get(key) ?? 0) < 15000)
+      )
+        return reply("cooldown");
+      if (!props.onAction?.(name, args))
+        return reply(limited ? "cooldown" : "unavailable");
+      if (limited) keys.forEach((key) => cooldown.set(key, Date.now()));
+      reply();
     };
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);

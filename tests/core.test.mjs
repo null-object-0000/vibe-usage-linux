@@ -129,3 +129,19 @@ test("Claude control response retains windows but omits account details", () => 
   assert.ok(!JSON.stringify(result).includes("private"));
   assert.equal(parseReply({}), null);
 });
+test("sends all activity filters using repeated URL parameters", () => {
+  const q = query({
+    from: 1,
+    to: 2,
+    hourly: true,
+    filters: {
+      source: ["one", "two"],
+      hostname: ["a+b", "a b"],
+      model: ["ignored"],
+    },
+  });
+  const params = new URL(q.activity, "https://example.org").searchParams;
+  assert.deepEqual(params.getAll("source"), ["one", "two"]);
+  assert.deepEqual(params.getAll("hostname"), ["a+b", "a b"]);
+  assert.equal(params.has("model"), false);
+});

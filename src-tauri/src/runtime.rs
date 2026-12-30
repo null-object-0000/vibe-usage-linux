@@ -27,7 +27,7 @@ fn runtime() -> Result<PathBuf, String> {
 
 pub fn call(action: &str, payload: Value) -> Result<Value, String> {
     let _guard = match action {
-        "sync" | "tick" | "takeover" | "restore" => {
+        "sources" | "sync" | "tick" | "takeover" | "restore" => {
             Some(SYNC.try_lock().map_err(|_| "正在同步，请稍后再试")?)
         }
         "check" => Some(UPDATE.try_lock().map_err(|_| "正在检查 CLI 更新")?),
