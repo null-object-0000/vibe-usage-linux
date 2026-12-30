@@ -1,69 +1,68 @@
+<img src="icon.svg" width="72" alt="Vibe Usage Linux">
+
 # Vibe Usage Linux
 
-Ubuntu GNOME 的非官方 [Vibe Usage](https://github.com/vibe-cafe/vibe-usage) 桌面客户端。0.4.0 面向 amd64，交互和统计口径参考 [macOS v0.10.4](https://github.com/vibe-cafe/vibe-usage-app/tree/v0.10.4)。
+在 Ubuntu 系统托盘里查看 **Codex、Claude Code 等 AI 编程工具的用量和剩余额度**。
 
-## 安装与使用
+想知道今天用了多少 Token、哪个项目用了最多 Token，或是下一次额度什么时候重置？点击托盘图标就能查看。Vibe Usage Linux 是 [Vibe Usage](https://github.com/vibe-cafe/vibe-usage) 的非官方 Linux 桌面客户端。
 
-安装构建出的 .deb 后，从应用菜单打开 Vibe Usage Linux。包里有私有的 Node.js 24.24.0 和官方 CLI 0.15.27，无需另装 npm、Node 或全局 CLI，不会覆盖已有命令。
+[下载安装包](https://github.com/null-object-0000/vibe-usage-linux/releases/latest) · [反馈问题](https://github.com/null-object-0000/vibe-usage-linux/issues) · [进阶指南](docs/advanced.md)
 
-1. 首次使用时选择「登录并链接数据」，在浏览器核对验证码后批准。已有 CLI 配置会直接沿用。账号由官方 CLI 的配置文件保存，面板不接收 API Key。
-2. 在「设置 → 订阅配额」里选择产品并调整顺序。点击产品名称筛选用量，点击额度查看来源、数据时间及重置时间。时钟标记表示本地快照。未链接账号也能查看本机配额。
-3. 点击费用、Token、缓存或活跃时长切换曲线，再次点击查看精确值。默认 24H，也支持今天、7D、30D、90D 和自定义日期。筛选菜单可选终端、工具、模型和项目。详情包含 AI 工时、Token 构成及分布。
-4. 关闭窗口后应用留在托盘。再次启动会打开原窗口。可选择开机自启、浅色或深色、经典卡片、托盘费用和 Token。GNOME 需要 AppIndicator 扩展，托盘文字取决于桌面支持。
+## 安装
 
-## 同步与隐私
+面向 **Ubuntu GNOME · amd64（x86_64）**，需要 glibc 2.39 或更高版本。已在 Ubuntu 26.04 上验证。安装包已包含 Node.js 和官方 Vibe Usage CLI，无需单独安装，也不会覆盖已有的命令行工具。
 
-- 面板每 5 分钟刷新用量和已开启的配额。用量和去重时长来自所配置服务器的 /api/usage 和 /api/usage/activity。费用沿用服务端估算。输入包含两种缓存写入，缓存指标仅计读取。模型筛选不改变活跃时间或 AI 工时。
-- 链接后官方 CLI 会上传用量统计，包含工具、模型、项目名、设备名、Token 和活动时段。主动同步可用底栏或托盘菜单。自动同步由桌面进程每分钟检查，间隔约 30 分钟。桌面端退出后其调度停止。
-- 检测到已启用或运行中的用户级 vibe-usage.service 时，桌面端跳过定时上传。原服务继续使用原有版本。确认接管会执行 systemctl --user disable --now vibe-usage.service，可在设置里恢复。卸载前如需保留原服务，请先恢复。
-- Codex 默认只读 CODEX_HOME 或 ~/.codex 下最近会话的 rate_limits。只扫描最近三个日期目录的八个最新文件，每个文件末尾最多 1 MiB。共用目录的多账号无法准确区分。本机安装 Codex 后可选实时查询，通过 codex app-server 的 account/rateLimits/read 获取，失败回退快照。Claude 默认读取 Claude Code 的 cachedUsageUtilization。可在订阅设置启用实时查询，需要本机 Claude Code 已登录并支持安全模式与 get_usage 控制请求。只发送初始化和额度请求，不提交提示词。实时查询失败时显示快照或登录提示。快照超过 24 小时或达到重置时间就不再显示该窗口百分比。
-- 其余六家订阅（Cursor、Grok、Kimi Code、ZCode、Antigravity、OpenCode Go）由官方 CLI 查询，默认需手动启用。是否可用取决于本地登录、网络和官方 CLI 的平台支持。网络请求优先使用进程代理环境变量。未设置时读取 GNOME 手动代理，支持普通主机例外，暂不转换通配符和 CIDR。需要认证的手动代理暂不支持。
-- GNOME 自动代理使用系统 GLib PACRunner，在单独的系统进程里求值。支持 file、HTTP 和 HTTPS 地址，脚本上限 1 MiB。用量与活跃时长按各自的查询地址计算路由，不一致时分进程读取。不同订阅的代理不一致时按产品拆分。第三方客户端内部请求仍共享进程代理，无法确认路由时暂停操作。暂不支持自动发现和脚本地址重定向。命令行代理环境变量优先。
+- **使用 [UManager](https://github.com/null-object-0000/umanager)**，在软件商店搜索 `Vibe Usage Linux`，点击「安装」。以后也可以在 UManager 里更新。
+- **直接下载安装包**，从 [最新版本](https://github.com/null-object-0000/vibe-usage-linux/releases/latest) 下载文件名以 `-amd64.deb` 结尾的文件。在下载目录打开终端，运行下面的命令。请把文件名换成实际下载的版本。
 
-## 经典布局与皮肤
+  ```sh
+  sudo apt install ./vibe-usage-linux-0.4.0-amd64.deb
+  ```
 
-在设置里选择经典卡片布局可横向浏览订阅，拖动顶部标签调整顺序，点击灰色标签返回设置。经典布局使用四张用量卡和柱状图。
+安装完成后，从应用菜单打开 **Vibe Usage Linux**。
 
-在设置里载入示例、粘贴代码或导入可信的单文件 HTML（最多 256 KiB）。点击应用后，皮肤替换近期消耗区，保留原生订阅、日期、筛选和详情。可临时显示原生面板或在设置中恢复默认。皮肤在沙箱 iframe 运行，无法直接读取 CLI 配置。请勿加载不可信脚本。
+## 第一次打开
 
-在设置中选择「独立预览」可以在新窗口检查草稿。预览使用当前账号的统计数据，不会替换已应用的皮肤。预览窗口禁止执行同步、退出、打开外部链接等动作。
+**只想看剩余额度？** 可以跳过 Vibe Usage 登录。打开「设置 → 订阅配额」，勾选你使用的产品。点击额度数字，就能看到数据来源、更新时间和下次重置时间。部分产品需要先在本机登录对应的工具。
 
-支持[上游皮肤接口 v1](https://github.com/vibe-cafe/vibe-usage-app/blob/v0.10.4/docs/SKIN_DATA_INTERFACE.zh-CN.md) 的主要字段和动作。通过 vibeUsage.onUpdate 获取统计、活动时长、同步状态、额度及工具、模型、终端、项目排行。模型按显示名合并。超过 60 天的走势按周分组。托盘显示所选时间范围的未筛选总数。
+**想看用量和费用？** 点击「登录并链接数据」，在浏览器里核对验证码并授权。回到面板，点击底部的「立即同步」。如果已经用 Vibe Usage CLI 登录过，桌面端会沿用现有账号。
 
-皮肤可调整高度、切回原生面板、设置预设或自定义日期、按工具、模型和终端多选、打开设置及网页、发起同步、刷新单项或全部订阅、退出应用。涉及桌面操作时需近期用户交互，同步和额度刷新有 15 秒冷却。每份皮肤的 storage.get/set 容量为 64 KiB。修改 HTML 或切换账号会使用新的存储范围。
+> 同步时，官方 CLI 会将工具、模型、项目名、设备名、Token 用量和活动时段等统计信息上传到配置的 Vibe Usage 服务器。可在「设置 → 数据同步」查看服务器地址和最近同步记录。
 
-Linux 的日期范围上限为 90 天。桌面端通过 .deb 分发，没有 macOS 的 Sparkle 更新窗口，checkForUpdates 返回 unavailable。额度预警按本地阈值显示，没有按量计费明细。皮肤预览和用量面板需要已链接的账号。
+## 看懂面板
 
-## 用量来源与目录
+| 想了解什么 | 在哪里看 |
+| --- | --- |
+| 今天用了多少 Token？ | 把默认的「24H」切换为「今天」，点击 Token 查看走势，再点一次查看精确值。 |
+| 哪个项目或模型用了最多 Token？ | 选择「7D」或「30D」，展开详情，查看项目和模型的 Token 分布。 |
+| 某个项目花了多少钱？ | 在筛选菜单里选中项目，再查看「费用」。费用是估算值，实际扣费以服务商账单为准。 |
+| 只看某个工具的用量？ | 点击订阅产品名称，或在筛选菜单里选择工具、终端、模型和项目。 |
+| 额度旁边的小钟是什么意思？ | 这是本机上次记录的额度。点击数字查看记录时间。Codex 和 Claude Code 可在订阅设置里开启实时查询。 |
 
-在设置中可查看 CLI 发现的来源及额外根目录。已登录用户可为支持的来源添加或移除目录。更改与本机 CLI 共享，新增目录在下次同步时开始采集，移除目录不会删除文件或历史上传记录。
+关闭窗口后，应用会留在托盘。你可以在设置里选择托盘显示费用或 Token，也可以切换到经典卡片布局，或[导入自定义皮肤](docs/advanced.md#经典布局与皮肤)。
 
-## 更新机制
+## 常见问题
 
-桌面端复用固定版本 CLI 的更新模块，在启动时及之后每小时判断是否到了每日检查时间。默认查询 npm，沿用 CLI 的 npm 源、代理和自动更新开关。仅接受有 SHA-512 的包，在临时目录展开，通过官方协议试启动后切换。另检查 quota discover 的 JSON 版本和结构。保留最近两份下载版本和随包副本，不兼容时选用较旧的合格版本。缓存位于 XDG_DATA_HOME/vibe-usage-linux/versions（默认为 ~/.local/share/vibe-usage-linux/versions）。
+### 关闭窗口后找不到应用了？
 
-同步、配额发现和查询、诊断及 Cursor 登录使用选定的 CLI。账号和统计接口适配器使用随包版本。桌面端、适配器和内置 Node 通过新版 .deb 更新。桌面缓存独立于全局 CLI 和原服务。完整性检查依赖所配置的 npm 源，请使用可信来源。
+从应用菜单再次打开 Vibe Usage Linux 就能回到面板。如果 GNOME 顶栏没有图标，请在「扩展」里启用 Ubuntu AppIndicators 或 AppIndicator 扩展。部分桌面只显示图标，不显示文字。
 
-## 开发
+### 刚用完 AI 工具，为什么用量没变？
 
-在 Ubuntu amd64 使用 Node.js 22.12+、npm 和稳定版 Rust。
+面板每 5 分钟刷新一次，读取的是已同步的数据。开启桌面端自动同步后，应用运行时约每 30 分钟上传一次。想马上看到最新用量，点击「立即同步」。如果仍没有变化，请查看「设置 → 数据同步 → 最近同步记录」，或在设置底部点击「运行诊断」。
 
-```sh
-sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
-npm ci
-npm run tauri:dev
-```
+### 已经装了 CLI，会重复上传吗？
 
-```sh
-npm test
-npm run build
-cargo check --manifest-path src-tauri/Cargo.toml
-cargo test --manifest-path src-tauri/Cargo.toml
-npm run tauri -- build --bundles deb
-```
+检测到原有的 `vibe-usage.service` 已启用或正在运行时，桌面端会跳过定时上传。保留默认设置即可，即使退出桌面应用，原服务也会继续按自己的计划运行。
 
-构建脚本从 lockfile 锁定的 npm 依赖准备运行时。安装包在 src-tauri/target/release/bundle/deb/。发布版程序和 usr/lib/vibe-usage-linux 必须以原有的相对位置一起安装。
+如果选择「由桌面端接管」，原服务会被停用，退出应用后自动同步也会停止。想切回原服务，请在卸载桌面端前点击「恢复并启动 CLI 服务」。
 
-## 许可证
+### 如何更新？
 
-桌面客户端采用 [MIT](LICENSE)。随包的 Node.js 和官方 CLI 保留各自许可证，位于运行时目录的 NODE-LICENSE 和 cli/LICENSE。
+桌面应用通过 UManager 或新版 `.deb` 安装包更新。内置的 Vibe Usage CLI 默认会单独检查更新，也可以在设置里点击「检查 CLI 更新」。这不会修改你在终端中使用的全局 CLI。
+
+## 更多信息
+
+[同步、配额与代理](docs/advanced.md#同步与隐私) · [添加采集目录](docs/advanced.md#用量来源与目录) · [更新机制](docs/advanced.md#更新机制) · [从源码构建](docs/advanced.md#开发)
+
+桌面客户端采用 [MIT 许可证](LICENSE)。随包的 Node.js 和官方 CLI 保留各自许可证。
