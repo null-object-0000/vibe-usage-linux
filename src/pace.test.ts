@@ -68,3 +68,34 @@ it("keeps paid Codex placeholders distinct from free quota and adds metered spen
     })[1].utilization,
   ).toBe(40);
 });
+import { skinReadState } from "./pace";
+it("translates the CLI's read statuses to the skin interface", () => {
+  const q = {
+    id: "codex",
+    status: "ok",
+    source: "local",
+    fetchedAt: "",
+    meters: [],
+  };
+  expect(skinReadState(q)).toBe("normal");
+  expect(skinReadState({ ...q, pauseReason: "proxyNotDetected" })).toBe(
+    "paused",
+  );
+  expect(
+    skinReadState({ ...q, status: "unsupported", signIn: "required" }),
+  ).toBe("needsLogin");
+  expect(skinReadState({ ...q, status: "expired_credentials" })).toBe(
+    "loginExpired",
+  );
+  expect(
+    skinReadState({ ...q, status: "retryable_error", refreshing: true }),
+  ).toBe("loading");
+  expect(
+    skinReadState({
+      ...q,
+      status: "no_data",
+      refreshing: true,
+      emptyReason: "limitReached",
+    }),
+  ).toBe("normal");
+});

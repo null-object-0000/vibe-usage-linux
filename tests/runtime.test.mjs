@@ -206,7 +206,8 @@ test("skin modules compile offline with no filesystem, network or bare imports",
     "import {label} from './util.mjs';document.title=label;import('../helper.js').then(m=>console.log(m.label))",
   );
   assert.match(ok.result, /offline-demo/);
-  assert.doesNotMatch(ok.result, /import\s*\(/);
+  assert.match(ok.result, /runtime.load/);
+  assert.ok(bundle("const file='util';import('./'+file+'.mjs')").result);
   for (const code of [
     "import 'node:fs'",
     "import '/etc/hosts'",
@@ -214,6 +215,45 @@ test("skin modules compile offline with no filesystem, network or bare imports",
     "import '../../helper.js'",
     "import './missing.js'",
     "import(window.name)",
+    "import('../../'+name+'.js')",
+    "import('https://example.com/'+name+'.js')",
   ])
     assert.ok(bundle(code).error, code);
+});
+test("Codex only reads the reset credit count, including when details are omitted", (t) => {
+  const { home } = sandbox(t);
+  writeFileSync(
+    join(home, "codex"),
+    `#!${join(runtime, "node")}
+ const lines=require('node:readline').createInterface({input:process.stdin});
+ lines.on("line",line=>{
+ const {id,method,params}=JSON.parse(line);
+ if(method==="initialize")console.log(JSON.stringify({id,result:{}}));
+ else if(method==="account/rateLimits/read" && params.excludeResetCreditDetails===true){
+ console.log(JSON.stringify({id,result:{rateLimitsByLimitId:{codex:{planType:"plus",primary:{usedPercent:6,windowDurationMins:300}}},rateLimitResetCredits:{availableCount:JSON.parse(process.env.COUNT),credits:[{secret:"private"}]}}}));
+ }else if(method!=="initialized")process.exit(1);
+ });`,
+    { mode: 0o700 },
+  );
+  for (const count of [3, 0, -1, null, 1.5, "4"]) {
+    const output = execFileSync(
+      join(runtime, "node"),
+      [join(runtime, "bridge.mjs"), "codex"],
+      {
+        input: "null",
+        encoding: "utf8",
+        timeout: 6000,
+        env: {
+          HOME: home,
+          PATH: home,
+          COUNT: JSON.stringify(count),
+          HTTPS_PROXY: "http://localhost:3128",
+        },
+      },
+    );
+    const q = JSON.parse(output.split("VUL:").at(-1)).result;
+    assert.equal(q.meters[0].utilization, 6);
+    assert.equal(q.resetCreditsCount, count === 3 ? 3 : undefined);
+    assert.ok(!output.includes("private"));
+  }
 });

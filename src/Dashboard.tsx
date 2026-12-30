@@ -1,6 +1,6 @@
 import { glyphs } from "./glyphs";
 import { Distribution } from "./Distribution";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
   panelNumber,
   metrics,
@@ -36,6 +36,22 @@ function Chart({
   hourly: boolean;
 }) {
   const [cursor, set] = useState<number>();
+  const resumeAt = useRef(0);
+  useEffect(() => {
+    const suspend = () => {
+      resumeAt.current = performance.now() + 150;
+      set(undefined);
+    };
+    window.addEventListener("wheel", suspend, { capture: true, passive: true });
+    window.addEventListener("scroll", suspend, {
+      capture: true,
+      passive: true,
+    });
+    return () => {
+      window.removeEventListener("wheel", suspend, true);
+      window.removeEventListener("scroll", suspend, true);
+    };
+  }, []);
   const peak = Math.max(...points.map((p) => p[1][index]), 0);
   const end = (i: number) => points[i + 1]?.[0] ?? span.to;
   const known = (i: number) =>
@@ -116,6 +132,7 @@ function Chart({
       className="chart"
       onMouseLeave={() => set(undefined)}
       onMouseMove={(e) => {
+        if (performance.now() < resumeAt.current) return;
         const r = e.currentTarget.getBoundingClientRect();
         const x = (440 * (e.clientX - r.left)) / r.width;
         set(
@@ -126,7 +143,6 @@ function Chart({
           ),
         );
       }}
-      onWheel={() => set(undefined)}
     >
       <small>{display(peak, index)}</small>
       {cursor !== undefined && (
@@ -312,20 +328,42 @@ export function Dashboard({
     [exact, setExact] = useState(false);
   const [saved, save] = useState<{
       fingerprint: string;
+      scope?: string;
       period: string;
       filters: Filters;
+      dates: string[];
       data: Data;
       span: ReturnType<typeof range>;
     }>(),
     [error, fail] = useState("");
   const fingerprint = JSON.stringify([scope, period, dates, filters]);
-  const report =
-    (skin && !native) || saved?.fingerprint === fingerprint ? saved : undefined;
+  const [loading, pending] = useState(true);
+  const requested = useMemo(() => {
+    const now = Date.now();
+    try {
+      return { period, span: range(period, dates, now) };
+    } catch (invalid) {
+      return { period, span: range("24H", [], now), invalid };
+    }
+  }, [period, dates, tick, filters, scope]);
+  const same = saved?.fingerprint === fingerprint;
+  const retaining =
+    !!saved &&
+    !same &&
+    saved.scope === scope &&
+    !error &&
+    ((skin && !native) ||
+      (!classic &&
+        (saved.period !== period || saved.dates !== dates) &&
+        JSON.stringify(saved.filters) === JSON.stringify(filters)));
+  const report = same || retaining ? saved : undefined;
   useEffect(() => {
     let alive = true;
+    pending(true);
     fail("");
     try {
-      const span = range(period, dates, Date.now());
+      if (requested.invalid) throw requested.invalid;
+      const span = requested.span;
       call<Data>("usage", { ...span, filters, scope })
         .then((data) => {
           if (alive)
@@ -337,13 +375,17 @@ export function Dashboard({
                 prev.fingerprint === fingerprint
               )
                 data.activity = prev.data.activity;
-              return { data, span, fingerprint, period, filters };
+              return { data, scope, span, fingerprint, period, dates, filters };
             });
         })
         .catch((e) => {
           if (alive) fail(String(e));
+        })
+        .finally(() => {
+          if (alive) pending(false);
         });
     } catch (e) {
+      pending(false);
       fail(String(e));
     }
     return () => {
@@ -354,7 +396,7 @@ export function Dashboard({
   const stats = report && summarize(report.data, report.filters, report.span);
   const allStats = report && summarize(report.data, {}, report.span);
   const title =
-    allStats && !error
+    allStats && same && !error
       ? tray
           .map((v, i) => (v ? format(allStats.totals[i], i) : ""))
           .filter(Boolean)
@@ -370,25 +412,34 @@ export function Dashboard({
         ? data?.names?.models?.[v]
         : null) ?? v;
   useEffect(() => restore(false), [skin]);
-  if (skin && !native && stats && data && report)
+  if (skin && !native) {
+    const figures =
+      !report || (!same && error) ? "none" : same ? "fresh" : "stale";
+    const sample = figures === "none" ? undefined : report;
+    const source = sample?.data ?? { buckets: [], activity: null };
+    const span = sample?.span ?? requested.span;
     return (
       <div className="skin-host">
         <Skin
-          key={data.scope}
-          data={data}
-          filters={report!.filters}
+          key={scope}
+          data={source}
+          filters={filters}
+          requested={requested}
+          loading={loading || (!same && !error)}
+          failed={!!error}
+          figures={figures}
           change={change}
           setDates={setDates}
           preview={preview}
           onAction={onAction}
           used={used}
           sync={sync}
-          scope={data.scope ?? ""}
+          scope={scope ?? data?.scope ?? ""}
           html={skin}
-          period={report!.period}
-          stats={stats}
-          activity={data.activity}
-          span={report!.span}
+          period={sample?.period ?? period}
+          stats={summarize(source, filters, span)}
+          activity={same ? source.activity : null}
+          span={span}
           quotas={quotas}
           setPeriod={periodSet}
           restore={() => restore(true)}
@@ -399,9 +450,15 @@ export function Dashboard({
             显示原生面板
           </button>
         )}
-        {error && <div role="alert">{error} · 显示上次读取的数据</div>}
+        {error && (
+          <div role="alert">
+            {error}
+            {same ? " · 显示上次读取的数据" : ""}
+          </div>
+        )}
       </div>
     );
+  }
   return (
     <section>
       <div className="row">
@@ -436,7 +493,7 @@ export function Dashboard({
               key={p}
               aria-pressed={period === p}
               onClick={() => {
-                if (!skin || native) save(undefined);
+                if (classic && (!skin || native)) save(undefined);
                 periodSet(p);
                 if (period === p) change({ ...manual });
               }}
@@ -519,7 +576,7 @@ export function Dashboard({
                   range("自定义", draft, Date.now());
                   setDates([...draft]);
                   periodSet("自定义");
-                  if (!skin || native) save(undefined);
+                  if (classic && (!skin || native)) save(undefined);
                   toggle(false);
                   fail("");
                 } catch (e) {
@@ -556,7 +613,11 @@ export function Dashboard({
         </p>
       )}
       {stats && data ? (
-        <>
+        <div
+          className="usage-figures"
+          inert={!!retaining}
+          aria-busy={!!retaining}
+        >
           <div className="metrics">
             {metrics.map((m, i) => (
               <button
@@ -614,7 +675,7 @@ export function Dashboard({
             <Chart
               key={metric}
               span={report!.span}
-              rolling={period === "24H"}
+              rolling={report!.period === "24H"}
               since={data.activity?.since}
               display={display}
               classic={classic}
@@ -688,7 +749,7 @@ export function Dashboard({
               })}
             </div>
           </details>
-        </>
+        </div>
       ) : (
         !error && <p>读取用量中…</p>
       )}

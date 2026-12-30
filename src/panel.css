@@ -865,3 +865,25 @@ footer button + button {
 .classic .tooltip:not(:has(button)) {
   pointer-events: none;
 }
+.classic .reset-credits {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  padding: 2px 6px;
+  border-radius: 10px;
+  font: 500 10px/14px system-ui;
+  white-space: nowrap;
+}
+.quota-heading {
+  color: var(--sub);
+  font: 500 11px/16px system-ui;
+  margin-bottom: 4px;
+}
+.usage-figures[inert] .metrics {
+  opacity: 0.38;
+}
+.usage-figures[inert] :is(.chart, details) {
+  opacity: 0.3;
+}
+.usage-figures[inert] .chart-readout {
+  display: none;
+}

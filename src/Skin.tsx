@@ -1,6 +1,6 @@
 import { capabilities, skinActions, skinSize } from "./packages";
 import { cnyPerUsd } from "./summary";
-import { alertFor } from "./pace";
+import { alertFor, skinReadState } from "./pace";
 import { useEffect, useRef, useState, useMemo } from "react";
 import { call, names, type Quota } from "./api";
 import {
@@ -18,8 +18,8 @@ strong{display:block;color:white;font-size:38px;margin:8px 0}
 </style>近期消耗<strong id="cost"></strong><div id="tokens"></div>
 <script>
 vibeUsage.onUpdate(({usage})=>{
-document.querySelector('#cost').textContent='$'+usage.total.costUsd.toFixed(2)
-document.querySelector('#tokens').textContent=usage.total.tokens.toLocaleString()+' tokens'
+document.querySelector('#cost').textContent=usage.total ? '$'+usage.total.costUsd.toFixed(2) : '—'
+document.querySelector('#tokens').textContent=usage.total ? usage.total.tokens.toLocaleString()+' tokens' : '—'
 })
 </script>`;
 
@@ -36,6 +36,10 @@ type Props = {
   html: string;
   quotas: Quota[];
   period: string;
+  requested: { period: string; span: ReturnType<typeof range> };
+  loading: boolean;
+  failed: boolean;
+  figures: "fresh" | "stale" | "none";
   stats: ReturnType<typeof summarize>;
   span: ReturnType<typeof range>;
   activity: Data["activity"];
@@ -52,6 +56,10 @@ const periods: Record<string, string> = {
 const cooldown = new Map<string, number>();
 function snapshot({
   stats,
+  requested,
+  loading,
+  failed,
+  figures,
   period,
   quotas,
   span,
@@ -63,7 +71,7 @@ function snapshot({
 }: Props) {
   const [costUsd, tokens, cached] = stats.totals;
   const now = Date.now();
-  const current = {
+  const describe = (period: string, span: Props["span"]) => ({
     id: Object.keys(periods).find((k) => periods[k] === period) ?? "custom",
     start: new Date(span.from),
     end: new Date(Math.min(span.to + 1, now)),
@@ -72,7 +80,7 @@ function snapshot({
       : span.to - span.from >= 60 * 86400000
         ? "week"
         : "day",
-  };
+  });
   return {
     meta: {
       generatedAt: new Date(),
@@ -86,19 +94,22 @@ function snapshot({
     app: { platform: "linux", updateAvailable: false, updateVersion: null },
     account: { linked: true },
     usage: {
-      period: current,
+      period: describe(requested.period, requested.span),
       ...skinData(data, filters, stats),
-      loading: false,
-      error: null,
-      figures: "fresh",
-      figuresPeriod: current,
-      total: {
-        costUsd,
-        tokens,
-        cached,
-        input: stats.tokens[0],
-        output: stats.tokens[1] + stats.tokens[2],
-      },
+      loading,
+      error: failed ? "readFailed" : null,
+      figures,
+      figuresPeriod: figures === "none" ? null : describe(period, span),
+      total:
+        figures === "none"
+          ? null
+          : {
+              costUsd,
+              tokens,
+              cached,
+              input: stats.tokens[0],
+              output: stats.tokens[1] + stats.tokens[2],
+            },
       series: !stats.groups.get("source")?.size
         ? []
         : stats.points.map(([start, v], i) => ({
@@ -113,7 +124,7 @@ function snapshot({
     },
     activity: {
       available: !!activity,
-      loading: false,
+      loading,
       activeSeconds: activity?.activeSeconds ?? null,
       workSeconds: activity?.workSeconds ?? null,
       parallel: activity?.parallel ?? null,
@@ -168,7 +179,7 @@ function snapshot({
         name: names[q.id],
         plan: q.planLabel ?? null,
         read: {
-          reason: q.pauseReason ?? q.failureReason ?? q.emptyReason ?? null,
+          reason: q.pauseReason ?? q.emptyReason ?? q.failureReason ?? null,
           refreshing: q.refreshing ?? false,
           source:
             q.source === "local"
@@ -176,9 +187,9 @@ function snapshot({
                 ? "localLog"
                 : "cache"
               : q.source || null,
-          state: q.status,
-          fetchedAt: q.fetchedAt,
-          dataAsOf: q.dataAsOf ?? q.fetchedAt,
+          state: skinReadState(q),
+          fetchedAt: q.fetchedAt || null,
+          dataAsOf: q.dataAsOf || q.fetchedAt || null,
         },
         tightestMeterId: peak?.id ?? null,
         alert: (({ tone, comment }) => ({ tone, comment }))(alertFor(q, now)),

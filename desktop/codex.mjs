@@ -53,6 +53,7 @@ export async function liveCodex() {
         if (msg.id !== 2) return;
         const r =
           msg.result?.rateLimitsByLimitId?.codex ?? msg.result?.rateLimits;
+        const count = msg.result?.rateLimitResetCredits?.availableCount;
         const meters = [r.primary, r.secondary]
           .filter((w) => Number.isFinite(w?.usedPercent))
           .map((w) => ({
@@ -73,6 +74,8 @@ export async function liveCodex() {
                 id: "codex",
                 source: "live",
                 planLabel: r.planType,
+                resetCreditsCount:
+                  Number.isSafeInteger(count) && count > 0 ? count : undefined,
                 status: "ok",
                 fetchedAt: new Date().toISOString(),
                 meters,

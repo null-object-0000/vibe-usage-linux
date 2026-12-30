@@ -40,6 +40,7 @@ try {
             if (window.top !== window) return;
             if (location.search === "?testSkin") label = "main";
             localStorage.setItem("classic", JSON.stringify(classic));
+            localStorage.setItem("live", "true");
             const now = Date.now();
             const quota = (id, a, b) => ({
               status: "ok",
@@ -69,68 +70,76 @@ try {
               metadata: { currentWebview: { label }, currentWindow: { label } },
               transformCallback: () => 1,
               invoke: async (cmd, { action, payload } = {}) =>
-                action === "skinModules"
-                  ? window.compileFixture(payload)
-                  : action === "fit"
-                    ? (window.lastFit = payload)
-                    : cmd === "local_status"
-                      ? {
-                          at: new Date().toISOString(),
-                          windows: [
-                            {
-                              minutes: 300,
-                              remaining: 88,
-                              reset: now / 1000 + 7000,
-                            },
-                            {
-                              minutes: 10080,
-                              remaining: 21,
-                              reset: now / 1000 + 400000,
-                            },
-                          ],
-                        }
-                      : action === "status"
+                action === "codex"
+                  ? {
+                      ...quota("codex", 88, 21),
+                      planLabel: "plus",
+                      resetCreditsCount: 2,
+                    }
+                  : action === "skinModules"
+                    ? window.compileFixture(payload)
+                    : action === "fit"
+                      ? (window.lastFit = payload)
+                      : cmd === "local_status"
                         ? {
-                            scope: "a",
-                            linked: true,
-                            history: [
+                            at: new Date().toISOString(),
+                            windows: [
                               {
-                                result: "success",
-                                endedAt: new Date(now - 1560000).toISOString(),
+                                minutes: 300,
+                                remaining: 88,
+                                reset: now / 1000 + 7000,
+                              },
+                              {
+                                minutes: 10080,
+                                remaining: 21,
+                                reset: now / 1000 + 400000,
                               },
                             ],
-                            products,
-                            claude: quota("claude", 64, 69),
                           }
-                        : action === "quota"
-                          ? [quota("cursor", 59), quota("grok", 12)]
-                          : action === "sources"
-                            ? { supported: [], roots: {}, sources: [] }
-                            : action === "usage"
-                              ? {
-                                  scope: "a",
-                                  buckets: [
-                                    1, 3, 1, 2, 4, 5, 1, 0, 0, 0, 0, 0, 0, 0, 1,
-                                    6, 7, 1, 0, 1, 10, 9,
-                                  ].map((v, i) => ({
-                                    bucketStart: new Date(
-                                      now - 3600000 * (21 - i),
-                                    ).toISOString(),
-                                    estimatedCost: v * 0.89,
-                                    source: "codex",
-                                    model: "GPT",
-                                    hostname: "laptop",
-                                    project: "demo",
-                                    inputTokens: v * 1398000,
-                                    cachedInputTokens: v * 1300000,
-                                  })),
-                                  activity: {
-                                    activeSeconds: 13320,
-                                    workSeconds: 14000,
-                                    series: [],
-                                  },
-                                }
-                              : false,
+                        : action === "status"
+                          ? {
+                              scope: "a",
+                              linked: true,
+                              history: [
+                                {
+                                  result: "success",
+                                  endedAt: new Date(
+                                    now - 1560000,
+                                  ).toISOString(),
+                                },
+                              ],
+                              products,
+                              claude: quota("claude", 64, 69),
+                            }
+                          : action === "quota"
+                            ? [quota("cursor", 59), quota("grok", 12)]
+                            : action === "sources"
+                              ? { supported: [], roots: {}, sources: [] }
+                              : action === "usage"
+                                ? {
+                                    scope: "a",
+                                    buckets: [
+                                      1, 3, 1, 2, 4, 5, 1, 0, 0, 0, 0, 0, 0, 0,
+                                      1, 6, 7, 1, 0, 1, 10, 9,
+                                    ].map((v, i) => ({
+                                      bucketStart: new Date(
+                                        now - 3600000 * (21 - i),
+                                      ).toISOString(),
+                                      estimatedCost: v * 0.89,
+                                      source: "codex",
+                                      model: "GPT",
+                                      hostname: "laptop",
+                                      project: "demo",
+                                      inputTokens: v * 1398000,
+                                      cachedInputTokens: v * 1300000,
+                                    })),
+                                    activity: {
+                                      activeSeconds: 13320,
+                                      workSeconds: 14000,
+                                      series: [],
+                                    },
+                                  }
+                                : false,
             };
           },
           { label, classic },
@@ -160,6 +169,10 @@ try {
           assert.equal(await p.locator(".brand svg").count(), 4);
           await p.locator("#card-codex .brand").hover();
           await p.waitForSelector("#card-codex .tooltip");
+          await p
+            .locator("#card-codex")
+            .getByText(classic ? "重置券 ×2" : "重置券 2 张", { exact: true })
+            .waitFor({ state: "visible" });
           await p.locator("header b").hover();
           if (classic) {
             const claude = p.locator("#card-claude");
@@ -225,6 +238,39 @@ try {
               await p.locator(".chart-readout").innerText(),
               /总 Token/,
             );
+            await p.evaluate(() => {
+              window.dispatchEvent(new WheelEvent("wheel", { deltaY: 1 }));
+              document
+                .querySelector(".chart")
+                .dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+            });
+            await p.waitForSelector(".chart-readout", {
+              state: "hidden",
+              timeout: 1500,
+            });
+            await p.waitForFunction(() => {
+              document
+                .querySelector(".chart")
+                .dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+              return !!document.querySelector(".chart-readout");
+            });
+            await p.evaluate(() => {
+              const api = window.__TAURI_INTERNALS__;
+              const invoke = api.invoke.bind(api);
+              api.invoke = (cmd, args) => {
+                if (args?.action !== "usage") return invoke(cmd, args);
+                api.invoke = invoke;
+                return new Promise((resolve) => {
+                  window.finishUsage = () => resolve(invoke(cmd, args));
+                });
+              };
+            });
+            await p.getByRole("button", { name: "7D", exact: true }).click();
+            await p.waitForSelector(".usage-figures[inert] .metrics");
+            await p.evaluate(() => window.finishUsage());
+            await p.waitForSelector(".usage-figures:not([inert]) .metrics");
+            await p.getByRole("button", { name: "24H", exact: true }).click();
+            await p.waitForSelector(".usage-figures:not([inert]) .metrics");
           }
           await p.locator("details summary").click();
           assert.equal(await p.locator(".donut:visible").count(), 5);
@@ -297,6 +343,59 @@ try {
                     Math.min(h, screen.availHeight - 96) + 32,
                 [width, height],
               );
+              if (file === "all-data") {
+                const frame = await (
+                  await p.locator("iframe").elementHandle()
+                ).contentFrame();
+                await frame.waitForFunction(
+                  () =>
+                    window.vibeUsage.data?.usage.figures === "fresh" &&
+                    window.vibeUsage.data.quota.some(
+                      (q) =>
+                        q.provider === "codex" && q.read.state === "normal",
+                    ),
+                  null,
+                  { timeout: 3000 },
+                );
+                await p.evaluate(() => {
+                  const api = window.__TAURI_INTERNALS__;
+                  const invoke = api.invoke.bind(api);
+                  api.invoke = (cmd, args) =>
+                    args?.action === "usage"
+                      ? new Promise((_, reject) => {
+                          window.rejectUsage = reject;
+                        })
+                      : invoke(cmd, args);
+                });
+                await frame.locator('[data-action="setPeriod"] button').click();
+                await frame.waitForFunction(
+                  () => {
+                    const u = window.vibeUsage.data.usage;
+                    return (
+                      u.loading &&
+                      u.figures === "stale" &&
+                      u.period.id === "7d" &&
+                      u.figuresPeriod.id === "24h"
+                    );
+                  },
+                  null,
+                  { timeout: 3000 },
+                );
+                await p.evaluate(() => window.rejectUsage("synthetic failure"));
+                await frame.waitForFunction(
+                  () => {
+                    const u = window.vibeUsage.data.usage;
+                    return (
+                      !u.loading &&
+                      u.error === "readFailed" &&
+                      u.figures === "none" &&
+                      u.total === null
+                    );
+                  },
+                  null,
+                  { timeout: 3000 },
+                );
+              }
             }
             const amount = p.frameLocator("iframe").locator("#cost");
             await amount.click();
@@ -331,9 +430,13 @@ try {
                   '<script type="module" src="js/start.js"></script>',
                 ),
                 "js/start.js": strToU8(
-                  "import {value} from '../helper.mjs';document.title=value;document.body.textContent=value",
+                  "const name='helper';const {value}=await import(`../views/${name}.mjs`);await import('../views/'+name+'.mjs');document.title=value;document.body.textContent=globalThis.loaded===1&&!globalThis.unused?value:'failed'",
                 ),
-                "helper.mjs": strToU8("export const value='bundled-demo'"),
+                "views/helper.mjs": strToU8(
+                  "globalThis.loaded=(globalThis.loaded||0)+1;export {value} from '../shared.js'",
+                ),
+                "views/unused.mjs": strToU8("globalThis.unused=true"),
+                "shared.js": strToU8("export const value='bundled-demo'"),
               });
               await p.locator('input[accept*=".zip"]').setInputFiles({
                 name: "demo.zip",

@@ -184,3 +184,31 @@ export function classicRows(q?: Quota) {
     });
   return rows;
 }
+
+// The skin interface uses display states, not the CLI's transport statuses.
+export function skinReadState(q: Quota) {
+  if (q.pauseReason) return "paused";
+  if (q.refreshing && q.status !== "ok" && q.emptyReason !== "limitReached")
+    return "loading";
+  if (q.emptyReason === "nonessentialTrafficDisabled")
+    return "organizationPolicy";
+  if (q.emptyReason === "sessionWithoutPlanLimits")
+    return "nonSubscriptionLogin";
+  if (q.status === "ok" || q.status === "disabled") return "normal";
+  if (
+    q.signIn === "required" ||
+    q.status === "missing_credentials" ||
+    q.failureReason === "credentialsMissing" ||
+    (q.id === "antigravity" && q.failureReason === "credentialsRejected")
+  )
+    return "needsLogin";
+  if (
+    q.signIn === "expired" ||
+    q.status === "expired_credentials" ||
+    q.failureReason === "credentialsRejected" ||
+    (q.status === "unauthorized" && !q.failureReason)
+  )
+    return "loginExpired";
+  if (q.status === "no_data" && !q.failureReason) return "normal";
+  return "readFailed";
+}

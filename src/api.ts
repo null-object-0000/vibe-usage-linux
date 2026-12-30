@@ -11,6 +11,7 @@ export const stamp = (v: string | number) =>
 export type Quota = {
   id: string;
   planLabel?: string;
+  resetCreditsCount?: number;
   refreshing?: boolean;
   extraUsage?: {
     enabled: boolean;
@@ -24,6 +25,7 @@ export type Quota = {
   source: string;
   message?: string;
   pauseReason?: string;
+  signIn?: "required" | "expired";
   emptyReason?: string;
   failureReason?: string;
   httpStatus?: number;

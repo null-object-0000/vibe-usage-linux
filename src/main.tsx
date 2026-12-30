@@ -105,6 +105,10 @@ function Meter({
         : q?.source === "local"
           ? "本地快照"
           : "";
+  const credits =
+    id === "codex" && q?.source === "live" && !stale && q.status === "ok"
+      ? q.resetCreditsCount
+      : undefined;
   const info = quotaMessage(q);
   const [showAll, fold] = useState(false);
   const primary: ReturnType<typeof classicRows> = classic
@@ -137,6 +141,9 @@ function Meter({
         <button className="brand" onClick={choose} title={"筛选 " + names[id]}>
           <Logo id={id} />
           {names[id]}
+          {classic && !!credits && (
+            <span className="reset-credits">重置券 ×{credits}</span>
+          )}
           {classic && q?.refreshing && (
             <span className="quota-spin" aria-label="正在读取额度" />
           )}
@@ -235,8 +242,15 @@ function Meter({
         }
       >
         <p>
-          {q?.planLabel} {at && stamp(at)}{" "}
-          {q?.source === "local" ? "本地快照" : ""}{" "}
+          {!classic && (
+            <span className="row quota-heading">
+              <span>
+                {names[id]} {q?.planLabel}
+              </span>
+              {!!credits && <span>重置券 {credits} 张</span>}
+            </span>
+          )}
+          {at && stamp(at)} {q?.source === "local" ? "本地快照" : ""}{" "}
           {q?.meters.map((m, i) => (
             <span key={i}>
               <span className="row">
@@ -1462,6 +1476,7 @@ function App() {
                   : {
                       id,
                       status: "no_data",
+                      refreshing: refreshing.includes(id),
                       source: "",
                       meters: [],
                       fetchedAt: "",
