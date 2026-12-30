@@ -35,7 +35,11 @@ pub fn call(action: &str, payload: Value) -> Result<Value, String> {
     };
     let dir = runtime()?;
     let mut child = Command::new(dir.join("node"))
-        .arg(dir.join("bridge.mjs"))
+        .arg(dir.join(if action == "skinModules" {
+            "skin-modules.mjs"
+        } else {
+            "bridge.mjs"
+        }))
         .arg(action)
         .env_remove("NODE_OPTIONS")
         .env_remove("VIBE_USAGE_DAEMON_REGISTRY")

@@ -91,15 +91,32 @@ it("preserves manifest sizes and rejects unknown required capabilities", () => {
     expect(() => packaged(bad)).toThrow();
 });
 import { watchedSkin } from "./packages";
-it("assembles watched files with the same checks as imported packages", () => {
+it("assembles watched files with the same checks as imported packages", async () => {
   const files = {
     "index.html": btoa('<link rel="stylesheet" href="css/app.css">'),
     "css/app.css": btoa("body{color:red}"),
   };
-  expect(watchedSkin(files)).toContain("<style>body{color:red}</style>");
+  expect(await watchedSkin(files)).toContain("<style>body{color:red}</style>");
   expect(
-    watchedSkin({ ...files, "css/app.css": btoa("body{color:blue}") }),
+    await watchedSkin({ ...files, "css/app.css": btoa("body{color:blue}") }),
   ).toContain("color:blue");
-  expect(() => watchedSkin({ ...files, "../escape": "" })).toThrow();
-  expect(watchedSkin(null)).toBeNull();
+  await expect(watchedSkin({ ...files, "../escape": "" })).rejects.toThrow();
+  expect(await watchedSkin(null)).toBeNull();
+});
+it("collects module entries under the manifest root without including sibling files", () => {
+  const pkg = unpack(
+    zipSync({
+      "pkg/manifest.json": strToU8('{"entry":"views/panel.html"}'),
+      "pkg/views/panel.html": strToU8(
+        '<script type="module" src="../main.mjs"></script><script type=module>import "./b.js"</script>',
+      ),
+      "pkg/main.mjs": strToU8("import './views/b.js'"),
+      "pkg/views/b.js": strToU8("export const b=1"),
+      "other.js": strToU8("unrelated"),
+    }),
+  );
+  expect(pkg.modules?.entries[0]).toBe("main.mjs");
+  expect(pkg.modules?.entries[1]).toMatch(/^views\/panel.html.inline-/);
+  expect(pkg.modules?.files["other.js"]).toBeUndefined();
+  expect(pkg.modules?.files["views/b.js"]).toContain("export");
 });

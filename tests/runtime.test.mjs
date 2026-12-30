@@ -183,3 +183,37 @@ test("an in-flight device approval cannot replace a newly linked account", async
   assert.ok(JSON.parse(out.split("VUL:").at(-1)).error);
   assert.equal(JSON.parse(readFileSync(file)).apiKey, "switched");
 });
+test("skin modules compile offline with no filesystem, network or bare imports", () => {
+  const bundle = (code) =>
+    JSON.parse(
+      execFileSync(join(runtime, "node"), [join(runtime, "skin-modules.mjs")], {
+        input: JSON.stringify({
+          entries: ["src/main.js"],
+          files: {
+            "src/main.js": code,
+            "helper.js": "export const label='offline-demo'",
+            "src/util.mjs": "export {label} from '../helper.js'",
+          },
+        }),
+        encoding: "utf8",
+        timeout: 8000,
+        env: { PATH: "/nonexistent" },
+      })
+        .split("\nVUL:")
+        .at(-1),
+    );
+  const ok = bundle(
+    "import {label} from './util.mjs';document.title=label;import('../helper.js').then(m=>console.log(m.label))",
+  );
+  assert.match(ok.result, /offline-demo/);
+  assert.doesNotMatch(ok.result, /import\s*\(/);
+  for (const code of [
+    "import 'node:fs'",
+    "import '/etc/hosts'",
+    "import 'https://example.com/x.js'",
+    "import '../../helper.js'",
+    "import './missing.js'",
+    "import(window.name)",
+  ])
+    assert.ok(bundle(code).error, code);
+});

@@ -11,6 +11,7 @@ export const stamp = (v: string | number) =>
 export type Quota = {
   id: string;
   planLabel?: string;
+  refreshing?: boolean;
   extraUsage?: {
     enabled: boolean;
     spend: number;

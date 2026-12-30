@@ -208,14 +208,6 @@ footer button + button {
 .expand:focus {
   opacity: 1;
 }
-.classic .tooltip {
-  position: static;
-  width: auto;
-  padding: 0;
-  border: none;
-  box-shadow: none;
-  background: none;
-}
 .classic .marker {
   display: none;
 }
@@ -568,8 +560,22 @@ footer button + button {
   max-width: 70%;
 }
 .classic .providers {
-  scroll-snap-type: x mandatory;
+  gap: 8px;
+  scroll-snap-type: none;
+  scrollbar-width: none;
   overscroll-behavior-x: contain;
+}
+.classic .providers::-webkit-scrollbar {
+  display: none;
+}
+.classic .providers > .provider:only-child {
+  flex-basis: 100%;
+}
+.classic.panel > section:has(.providers) {
+  padding-inline: 4px;
+}
+.classic.panel > section:has(.providers) > .row {
+  margin-inline: 12px;
 }
 @media (prefers-reduced-motion: no-preference) {
   .bar span {
@@ -784,4 +790,78 @@ footer button + button {
       clip-path: inset(0 0 0 0);
     }
   }
+}
+.classic .provider {
+  border-radius: 4px;
+  padding: 11px 12px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.classic .provider .brand i {
+  width: 14px;
+  height: 14px;
+  background: none;
+}
+.classic .provider .brand svg {
+  width: 14px;
+  height: 14px;
+}
+.classic .plan-label {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 500;
+  max-width: 55%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: var(--pill);
+  padding: 2px 7px;
+  border-radius: 12px;
+}
+.classic .fold-meters {
+  font-size: 11px;
+  padding: 5px 0 0;
+}
+.classic .tabs .warning-dot {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  right: 1px;
+  top: 1px;
+  border-radius: 50%;
+  background: #e19a39;
+}
+.classic .tooltip {
+  position: fixed;
+  width: 280px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 12px;
+  background: var(--card);
+  box-shadow: 0 4px 16px #0002;
+  animation: none;
+}
+.quota-spin {
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--sub);
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .quota-spin {
+    animation: spin-quota 0.8s linear infinite;
+  }
+  @keyframes spin-quota {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+}
+.classic
+  .provider:focus-within:not(:hover):not(:has(:focus-visible))
+  .tooltip:not(.pinned) {
+  display: none;
+}
+.classic .tooltip:not(:has(button)) {
+  pointer-events: none;
 }

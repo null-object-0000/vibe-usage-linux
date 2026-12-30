@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import {
+  materialize,
   watchedSkin,
   type SkinRead,
   unpack,
@@ -56,16 +57,20 @@ export function Library({
   }, []);
   useEffect(() => {
     if (!watch) return;
-    let active = true;
+    let active = true,
+      reading = false;
     const timer = setInterval(async () => {
+      if (reading) return;
+      reading = true;
       try {
-        const data = watchedSkin(await call<SkinRead>("watchSkin"));
+        const data = await watchedSkin(await call<SkinRead>("watchSkin"));
         if (active && data !== null) edit(data);
       } catch {
         if (active) {
-          follow(false);
-          fail("无法继续读取皮肤文件");
+          fail("无法更新草稿，请检查皮肤文件和模块路径");
         }
+      } finally {
+        reading = false;
       }
     }, 1200);
     return () => {
@@ -152,7 +157,9 @@ export function Library({
             if (file.size > (zip ? archiveLimit : 262144))
               throw Error("HTML 限 256 KiB，ZIP 限 20 MiB");
             const item = zip
-              ? unpack(new Uint8Array(await file.arrayBuffer()))
+              ? await materialize(
+                  unpack(new Uint8Array(await file.arrayBuffer())),
+                )
               : { html: await file.text(), name: file.name };
             load({ ...item, name: item.name || file.name });
           } catch (e) {
@@ -171,7 +178,7 @@ export function Library({
             e.target.value = "";
             if (!files.length) return;
             try {
-              const item = await folder(files);
+              const item = await materialize(await folder(files));
               load({
                 ...item,
                 name: item.name || files[0].webkitRelativePath.split("/")[0],
@@ -191,7 +198,7 @@ export function Library({
               key={kind}
               onClick={async () => {
                 try {
-                  const html = watchedSkin(
+                  const html = await watchedSkin(
                     await call<SkinRead>("chooseSkin", kind),
                   );
                   if (html !== null) {

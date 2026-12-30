@@ -41,3 +41,30 @@ it("distinguishes separate billing from plan limits", () => {
     alertFor({ ...q, meters: [], emptyReason: "limitReached" }, at).tone,
   ).toBe("red");
 });
+import { classicRows, codexPlan } from "./pace";
+it("keeps paid Codex placeholders distinct from free quota and adds metered spend", () => {
+  const q = {
+    id: "codex",
+    status: "ok",
+    source: "local",
+    fetchedAt: "",
+    meters: [{ label: "7d", utilization: 16 }],
+  };
+  expect(classicRows(q)).toHaveLength(1);
+  expect(
+    classicRows({ ...q, planLabel: codexPlan("pro") })[0].placeholder,
+  ).toBe("不限额");
+  expect(
+    classicRows({
+      ...q,
+      planLabel: codexPlan("self_serve_business_prolite"),
+    })[0].placeholder,
+  ).toBe("近 5 小时无活动");
+  expect(
+    classicRows({
+      ...q,
+      id: "claude",
+      extraUsage: { enabled: true, limit: 5, spend: 2, utilization: 40 },
+    })[1].utilization,
+  ).toBe(40);
+});

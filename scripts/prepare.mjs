@@ -14,3 +14,10 @@ execFileSync(dir + "/node", [
   "discover",
   "--json",
 ]);
+// Only the renderer executes the bundled skin. Ship the compiler alongside
+// Node, including its native parser and licenses, for fully offline imports.
+for (const pkg of ["rollup", "@rollup/rollup-linux-x64-gnu"]) {
+  cpSync("node_modules/" + pkg, dir + "/node_modules/" + pkg, {
+    recursive: true,
+  });
+}

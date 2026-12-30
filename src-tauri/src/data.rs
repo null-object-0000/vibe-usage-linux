@@ -38,7 +38,12 @@ fn snapshot(line: &[u8]) -> Option<Value> {
     if windows.is_empty() {
         return None;
     }
-    Some(json!({"at":event["timestamp"].as_str()?,"windows":windows}))
+    let plan = r["plan_type"].as_str().filter(|s| {
+        s.len() <= 48
+            && s.bytes()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'_' | b'-' | b' '))
+    });
+    Some(json!({"at":event["timestamp"].as_str()?,"windows":windows,"plan":plan}))
 }
 
 fn tail(path: &Path) -> Option<Value> {
@@ -86,8 +91,9 @@ mod tests {
     use super::*;
     #[test]
     fn extracts_only_codex_windows() {
-        let mut e = json!({"type":"event_msg","timestamp":"2026-12-30T10:00:00Z","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":37,"window_minutes":300,"resets_at":1234},"secondary":null},"other":"private"}});
+        let mut e = json!({"type":"event_msg","timestamp":"2026-12-30T10:00:00Z","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","plan_type":"plus","primary":{"used_percent":37,"window_minutes":300,"resets_at":1234},"secondary":null},"other":"private"}});
         let q = snapshot(e.to_string().as_bytes()).unwrap();
+        assert_eq!(q["plan"], "plus");
         assert_eq!(q["windows"][0]["remaining"], 63.0);
         assert!(!q.to_string().contains("private"));
         e["payload"]["rate_limits"]["limit_id"] = json!("other");

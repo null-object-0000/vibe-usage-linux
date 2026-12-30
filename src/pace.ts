@@ -144,3 +144,43 @@ export function remainder(items: (Quota | undefined)[]) {
       : "")
   );
 }
+
+export function codexPlan(raw?: string) {
+  if (!raw) return undefined;
+  return raw.toLowerCase() === "self_serve_business_prolite"
+    ? "Business ProLite"
+    : raw[0].toUpperCase() + raw.slice(1);
+}
+
+export function classicRows(q?: Quota) {
+  const rows: (Meter & { placeholder?: string })[] = [...(q?.meters ?? [])];
+  if (!q) return rows;
+  const plan = q.planLabel?.toLowerCase() ?? "";
+  if (
+    q.id === "codex" &&
+    q.status === "ok" &&
+    rows.some((m) => m.label === "7d") &&
+    !rows.some((m) => m.label === "5h") &&
+    ["plus", "pro", "prolite", "business", "business prolite"].includes(plan)
+  ) {
+    rows.unshift({
+      label: "5h",
+      utilization: 0,
+      placeholder: ["pro", "prolite"].includes(plan)
+        ? "不限额"
+        : "近 5 小时无活动",
+    });
+  }
+  const extra = q.extraUsage;
+  if (
+    extra?.enabled &&
+    extra.limit > 0 &&
+    !rows.some((m) => m.id === "on-demand" || m.id === "extra")
+  )
+    rows.push({
+      id: "extra",
+      label: "额外",
+      utilization: (100 * extra.spend) / extra.limit,
+    });
+  return rows;
+}

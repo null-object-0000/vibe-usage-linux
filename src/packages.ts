@@ -1,3 +1,4 @@
+import { call } from "./api";
 import { unzipSync, strFromU8 } from "fflate";
 
 export const archiveLimit = 20 * 1024 * 1024;
@@ -177,7 +178,35 @@ function assemble(files: Record<string, Uint8Array>) {
       },
     );
   }
+  const entries: string[] = [];
+  const sources: Record<string, string> = Object.create(null);
+  const marker = "<!-- module-" + crypto.randomUUID() + " -->";
   const html = inline(code(entry), entry)
+    .replace(
+      /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi,
+      (tag, attrs, body) => {
+        if (
+          !/(?:^|\s)type\s*=\s*(?:"module"|'module'|module)(?=\s|$)/i.test(
+            attrs,
+          )
+        )
+          return tag;
+        const src = /(?:^|\s)src\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s]+))/i.exec(
+          attrs,
+        );
+        if (src) {
+          const path = src[1] || src[2] || src[3];
+          if (/^(?:[a-z]+:|\/)/i.test(path)) throw Error("仅支持包内模块");
+          entries.push(resolve(path, entry).slice(root.length));
+        } else {
+          const key =
+            entry.slice(root.length) + ".inline-" + crypto.randomUUID() + ".js";
+          sources[key] = body;
+          entries.push(key);
+        }
+        return entries.length === 1 ? marker : "";
+      },
+    )
     .replace(
       /<link\b(?=[^>]*\brel=["']stylesheet["'])[^>]*\bhref=["']([^"']+)["'][^>]*>/gi,
       (_, src) => {
@@ -202,7 +231,13 @@ function assemble(files: Record<string, Uint8Array>) {
         );
       },
     );
+  if (entries.length)
+    for (const key of names) {
+      if (key.startsWith(root) && /\.m?js$/i.test(key))
+        sources[key.slice(root.length)] = code(key);
+    }
   return {
+    modules: entries.length ? { marker, entries, files: sources } : undefined,
     html:
       "<!-- vibe-usage-size " +
       size.width +
@@ -214,8 +249,24 @@ function assemble(files: Record<string, Uint8Array>) {
   };
 }
 
+export async function materialize(item: ReturnType<typeof assemble>) {
+  if (!item.modules) return { name: item.name, html: item.html };
+  const { marker, ...graph } = item.modules;
+  const js = await call<string>("skinModules", graph);
+  const html = item.html.replace(
+    marker,
+    () =>
+      '<script type="module">' +
+      js.replace(/<\/script/gi, "<\\/script") +
+      "</script>",
+  );
+  if (new TextEncoder().encode(html).length > packageLimit * 2)
+    throw Error("皮肤引用的资源过多");
+  return { name: item.name, html };
+}
+
 export type SkinRead = string | Record<string, string> | null;
-export function watchedSkin(raw: SkinRead) {
+export async function watchedSkin(raw: SkinRead) {
   if (raw === null || typeof raw === "string") return raw;
   const check = validate(),
     sources: Record<string, Uint8Array> = Object.create(null);
@@ -224,5 +275,5 @@ export function watchedSkin(raw: SkinRead) {
     check(key, bytes.length);
     sources[key] = Uint8Array.from(bytes, (c) => c.charCodeAt(0));
   }
-  return assemble(sources).html;
+  return (await materialize(assemble(sources))).html;
 }

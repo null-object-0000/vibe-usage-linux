@@ -169,7 +169,7 @@ function snapshot({
         plan: q.planLabel ?? null,
         read: {
           reason: q.pauseReason ?? q.failureReason ?? q.emptyReason ?? null,
-          refreshing: false,
+          refreshing: q.refreshing ?? false,
           source:
             q.source === "local"
               ? q.id === "codex"

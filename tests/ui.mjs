@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import path from "node:path";
+import { zipSync, strToU8 } from "fflate";
+import { execFileSync } from "node:child_process";
 const b = await chromium.launch({
   executablePath: process.env.CHROME_BIN || "/usr/bin/google-chrome",
   chromiumSandbox: true,
@@ -25,17 +27,33 @@ try {
             ? r.fulfill({ path: path.resolve("dist", "." + u.pathname) })
             : r.abort();
         });
+        await p.exposeFunction("compileFixture", (payload) => {
+          const raw = execFileSync(
+            "src-tauri/runtime/node",
+            ["src-tauri/runtime/skin-modules.mjs"],
+            { input: JSON.stringify(payload), encoding: "utf8", timeout: 8000 },
+          );
+          return JSON.parse(raw.split("\nVUL:").at(-1)).result;
+        });
         await p.addInitScript(
           ({ label, classic }) => {
             if (window.top !== window) return;
+            if (location.search === "?testSkin") label = "main";
             localStorage.setItem("classic", JSON.stringify(classic));
             const now = Date.now();
             const quota = (id, a, b) => ({
+              status: "ok",
               id,
               source: "live",
+              planLabel: id === "claude" ? "Max" : undefined,
               fetchedAt: new Date().toISOString(),
-              meters: (b ? [a, b] : [a]).map((x, i) => ({
-                label: i ? "7d" : "5h",
+              meters: (classic && id === "claude"
+                ? [a, b, 80, 75]
+                : b
+                  ? [a, b]
+                  : [a]
+              ).map((x, i) => ({
+                label: ["5h", "7d", "Opus", "Sonnet"][i],
                 utilization: 100 - x,
                 resetsAt: new Date(now + 3600000 * (i ? 40 : 3)).toISOString(),
               })),
@@ -51,66 +69,68 @@ try {
               metadata: { currentWebview: { label }, currentWindow: { label } },
               transformCallback: () => 1,
               invoke: async (cmd, { action, payload } = {}) =>
-                action === "fit"
-                  ? (window.lastFit = payload)
-                  : cmd === "local_status"
-                    ? {
-                        at: new Date().toISOString(),
-                        windows: [
-                          {
-                            minutes: 300,
-                            remaining: 88,
-                            reset: now / 1000 + 7000,
-                          },
-                          {
-                            minutes: 10080,
-                            remaining: 21,
-                            reset: now / 1000 + 400000,
-                          },
-                        ],
-                      }
-                    : action === "status"
+                action === "skinModules"
+                  ? window.compileFixture(payload)
+                  : action === "fit"
+                    ? (window.lastFit = payload)
+                    : cmd === "local_status"
                       ? {
-                          scope: "a",
-                          linked: true,
-                          history: [
+                          at: new Date().toISOString(),
+                          windows: [
                             {
-                              result: "success",
-                              endedAt: new Date(now - 1560000).toISOString(),
+                              minutes: 300,
+                              remaining: 88,
+                              reset: now / 1000 + 7000,
+                            },
+                            {
+                              minutes: 10080,
+                              remaining: 21,
+                              reset: now / 1000 + 400000,
                             },
                           ],
-                          products,
-                          claude: quota("claude", 64, 69),
                         }
-                      : action === "quota"
-                        ? [quota("cursor", 59), quota("grok", 12)]
-                        : action === "sources"
-                          ? { supported: [], roots: {}, sources: [] }
-                          : action === "usage"
-                            ? {
-                                scope: "a",
-                                buckets: [
-                                  1, 3, 1, 2, 4, 5, 1, 0, 0, 0, 0, 0, 0, 0, 1,
-                                  6, 7, 1, 0, 1, 10, 9,
-                                ].map((v, i) => ({
-                                  bucketStart: new Date(
-                                    now - 3600000 * (21 - i),
-                                  ).toISOString(),
-                                  estimatedCost: v * 0.89,
-                                  source: "codex",
-                                  model: "GPT",
-                                  hostname: "laptop",
-                                  project: "demo",
-                                  inputTokens: v * 1398000,
-                                  cachedInputTokens: v * 1300000,
-                                })),
-                                activity: {
-                                  activeSeconds: 13320,
-                                  workSeconds: 14000,
-                                  series: [],
-                                },
-                              }
-                            : false,
+                      : action === "status"
+                        ? {
+                            scope: "a",
+                            linked: true,
+                            history: [
+                              {
+                                result: "success",
+                                endedAt: new Date(now - 1560000).toISOString(),
+                              },
+                            ],
+                            products,
+                            claude: quota("claude", 64, 69),
+                          }
+                        : action === "quota"
+                          ? [quota("cursor", 59), quota("grok", 12)]
+                          : action === "sources"
+                            ? { supported: [], roots: {}, sources: [] }
+                            : action === "usage"
+                              ? {
+                                  scope: "a",
+                                  buckets: [
+                                    1, 3, 1, 2, 4, 5, 1, 0, 0, 0, 0, 0, 0, 0, 1,
+                                    6, 7, 1, 0, 1, 10, 9,
+                                  ].map((v, i) => ({
+                                    bucketStart: new Date(
+                                      now - 3600000 * (21 - i),
+                                    ).toISOString(),
+                                    estimatedCost: v * 0.89,
+                                    source: "codex",
+                                    model: "GPT",
+                                    hostname: "laptop",
+                                    project: "demo",
+                                    inputTokens: v * 1398000,
+                                    cachedInputTokens: v * 1300000,
+                                  })),
+                                  activity: {
+                                    activeSeconds: 13320,
+                                    workSeconds: 14000,
+                                    series: [],
+                                  },
+                                }
+                              : false,
             };
           },
           { label, classic },
@@ -142,6 +162,15 @@ try {
           await p.waitForSelector("#card-codex .tooltip");
           await p.locator("header b").hover();
           if (classic) {
+            const claude = p.locator("#card-claude");
+            assert.equal(
+              await claude.locator(".plan-label").textContent(),
+              "Max",
+            );
+            assert.equal(await claude.locator(".meter").count(), 3);
+            await claude.locator(".fold-meters").click();
+            assert.equal(await claude.locator(".meter").count(), 4);
+            await claude.locator(".fold-meters").click();
             const tabs = p.locator(".tabs button");
             assert.equal(
               await tabs.first().getAttribute("aria-pressed"),
@@ -154,6 +183,22 @@ try {
             assert.equal(
               await tabs.nth(3).getAttribute("aria-pressed"),
               "true",
+            );
+            await p.reload();
+            await p.waitForFunction(
+              () => document.querySelector(".providers")?.scrollLeft > 100,
+            );
+            assert.equal(
+              await tabs.nth(3).getAttribute("aria-pressed"),
+              "true",
+            );
+            await p.locator(".providers").hover();
+            await p.mouse.wheel(-1000, 0);
+            await p.waitForFunction(
+              () =>
+                document
+                  .querySelector(".tabs button")
+                  ?.getAttribute("aria-pressed") === "true",
             );
             await tabs.first().click();
           }
@@ -183,6 +228,23 @@ try {
           }
           await p.locator("details summary").click();
           assert.equal(await p.locator(".donut:visible").count(), 5);
+          if (classic) {
+            await p.evaluate(() =>
+              localStorage.setItem(
+                "choices",
+                JSON.stringify({ claude: false, cursor: false, grok: false }),
+              ),
+            );
+            await p.reload();
+            await p.waitForSelector("#card-codex");
+            assert.ok(
+              await p.evaluate(
+                () =>
+                  document.querySelector("#card-codex").offsetWidth ===
+                  document.querySelector(".providers").clientWidth,
+              ),
+            );
+          }
           if (!classic) {
             await p.evaluate(async () => {
               localStorage.setItem(
@@ -264,6 +326,45 @@ try {
             await p.getByRole("button", { name: title, exact: true }).click();
             assert.equal(await p.locator("section:visible h2").count(), 1);
             if (title === "外观" && !classic) {
+              const zip = zipSync({
+                "index.html": strToU8(
+                  '<script type="module" src="js/start.js"></script>',
+                ),
+                "js/start.js": strToU8(
+                  "import {value} from '../helper.mjs';document.title=value;document.body.textContent=value",
+                ),
+                "helper.mjs": strToU8("export const value='bundled-demo'"),
+              });
+              await p.locator('input[accept*=".zip"]').setInputFiles({
+                name: "demo.zip",
+                mimeType: "application/zip",
+                buffer: Buffer.from(zip),
+              });
+              await p.waitForFunction(() =>
+                document
+                  .querySelector("textarea")
+                  ?.value.includes("bundled-demo"),
+              );
+              assert.notEqual(await p.title(), "bundled-demo");
+              await p
+                .getByRole("button", { name: "应用皮肤", exact: true })
+                .click();
+              await p.waitForFunction(
+                () => !!localStorage.getItem("skinRevision"),
+              );
+              await p.goto("http://localhost/index.html?testSkin");
+              await p
+                .frameLocator("iframe")
+                .getByText("bundled-demo", { exact: true })
+                .waitFor({ state: "visible" });
+              assert.notEqual(await p.title(), "bundled-demo");
+              await p.goto("http://localhost/index.html");
+              await p
+                .getByRole("button", { name: "外观", exact: true })
+                .click();
+              const previous = await p.evaluate(() =>
+                localStorage.getItem("skinRevision"),
+              );
               await p
                 .getByRole("button", { name: "极简", exact: true })
                 .click();
@@ -271,7 +372,8 @@ try {
                 .getByRole("button", { name: "应用皮肤", exact: true })
                 .click();
               await p.waitForFunction(
-                () => !!localStorage.getItem("skinRevision"),
+                (old) => localStorage.getItem("skinRevision") !== old,
+                previous,
               );
               await p.reload();
               await p

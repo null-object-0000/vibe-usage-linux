@@ -1,6 +1,13 @@
 import { watchedSkin, type SkinRead } from "./packages";
 import { applySkin, loadSkin } from "./activeSkin";
-import { alertFor, pace, remainder, quotaMessage } from "./pace";
+import {
+  codexPlan,
+  classicRows,
+  alertFor,
+  pace,
+  remainder,
+  quotaMessage,
+} from "./pace";
 import { Sources } from "./Sources";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { createRoot } from "react-dom/client";
@@ -55,10 +62,12 @@ function relative(value: string) {
         : stamp(value);
 }
 type Snapshot = {
+  plan?: string;
   at: string;
   windows: { remaining: number; minutes: number; reset: number }[];
 };
 function Meter({
+  classic,
   active,
   id,
   q,
@@ -67,6 +76,7 @@ function Meter({
   used,
 }: {
   id: string;
+  classic: boolean;
   active: boolean;
   q?: Quota;
   choose: () => void;
@@ -96,13 +106,29 @@ function Meter({
           ? "本地快照"
           : "";
   const info = quotaMessage(q);
-  const primary = q?.meters.filter((m) => m.id !== "on-demand");
+  const [showAll, fold] = useState(false);
+  const primary: ReturnType<typeof classicRows> = classic
+    ? classicRows(q)
+    : (q?.meters.filter((m) => m.id !== "on-demand") ?? []);
+  const [anchor, position] = useState({ left: 0, top: 0 });
+  function locate(el: HTMLElement) {
+    const rect = el.getBoundingClientRect();
+    const above = classic
+      ? rect.top - 44 > innerHeight - rect.bottom - 36
+      : rect.bottom > innerHeight / 2;
+    flip(above);
+    if (classic)
+      position({
+        left: Math.min(innerWidth - 292, Math.max(12, rect.left)),
+        top: above ? rect.top : rect.bottom,
+      });
+  }
   return (
     <div
       onMouseEnter={(e) => {
-        const rect = e.currentTarget.getBoundingClientRect();
-        flip(rect.bottom > innerHeight / 2);
+        locate(e.currentTarget);
       }}
+      onFocus={(e) => locate(e.currentTarget)}
       onMouseLeave={() => set(false)}
       id={"card-" + id}
       className={"provider" + (active ? " chosen" : "")}
@@ -111,7 +137,15 @@ function Meter({
         <button className="brand" onClick={choose} title={"筛选 " + names[id]}>
           <Logo id={id} />
           {names[id]}
-          {badge && (
+          {classic && q?.refreshing && (
+            <span className="quota-spin" aria-label="正在读取额度" />
+          )}
+          {classic && q?.planLabel && (
+            <span className="plan-label" title={q.planLabel}>
+              {q.planLabel}
+            </span>
+          )}
+          {!classic && badge && (
             <small
               className={"badge " + (high ? alert.tone : "muted")}
               title={badge}
@@ -127,36 +161,62 @@ function Meter({
           title={at ? "读取时间 " + stamp(at) : info}
         >
           {primary?.length ? (
-            primary.slice(0, 2).map((m, i) => {
-              const expired =
-                stale || (!!m.resetsAt && Date.parse(m.resetsAt) <= Date.now());
-              const target = pace(m).expected;
-              const expected =
-                target === undefined ? undefined : used ? target : 100 - target;
-              const left = Math.min(
-                100,
-                Math.max(0, used ? m.utilization : 100 - m.utilization),
-              );
-              return (
-                <span className="meter" key={i}>
-                  <span className="row">
-                    <small>{m.label === "Month" ? "mo" : m.label}</small>
-                    {expired ? "已过期" : Math.round(left) + "%"}
+            primary
+              .slice(0, classic ? (showAll ? primary.length : 3) : 2)
+              .map((m, i) => {
+                if (m.placeholder)
+                  return (
+                    <span className="meter row" key={i}>
+                      <small>{m.label}</small>
+                      <small>{m.placeholder}</small>
+                    </span>
+                  );
+                const expired =
+                  stale ||
+                  (!!m.resetsAt && Date.parse(m.resetsAt) <= Date.now());
+                const target = pace(m).expected;
+                const expected =
+                  target === undefined
+                    ? undefined
+                    : used
+                      ? target
+                      : 100 - target;
+                const left = Math.min(
+                  100,
+                  Math.max(0, used ? m.utilization : 100 - m.utilization),
+                );
+                return (
+                  <span className="meter" key={i}>
+                    <span className="row">
+                      <small>{m.label === "Month" ? "mo" : m.label}</small>
+                      {expired ? "已过期" : Math.round(left) + "%"}
+                    </span>
+                    <span className="bar">
+                      <span style={{ width: (expired ? 0 : left) + "%" }} />
+                    </span>
+                    {!expired && expected !== undefined && (
+                      <span
+                        className="marker"
+                        style={{ left: expected + "%" }}
+                      />
+                    )}
                   </span>
-                  <span className="bar">
-                    <span style={{ width: (expired ? 0 : left) + "%" }} />
-                  </span>
-                  {!expired && expected !== undefined && (
-                    <span className="marker" style={{ left: expected + "%" }} />
-                  )}
-                </span>
-              );
-            })
+                );
+              })
           ) : (
             <small>{info}</small>
           )}
         </button>
       </div>
+      {classic && primary.length > 3 && (
+        <button
+          className="fold-meters"
+          aria-expanded={showAll}
+          onClick={() => fold(!showAll)}
+        >
+          {showAll ? "收起" : "另有 " + (primary.length - 3) + " 项"}
+        </button>
+      )}
       <button
         className="expand"
         aria-label="额度详情"
@@ -165,6 +225,11 @@ function Meter({
         ›
       </button>
       <div
+        style={
+          classic
+            ? { ...anchor, transform: above ? "translateY(-100%)" : "none" }
+            : undefined
+        }
         className={
           "tooltip" + (expanded ? " pinned" : "") + (above ? " above" : "")
         }
@@ -292,17 +357,26 @@ function App() {
         latest++;
         window.removeEventListener("storage", receive);
       };
+    let reading = false;
     const timer = setInterval(async () => {
-      if (!sessionStorage.getItem("followActive")) return;
+      if (reading || !sessionStorage.getItem("followActive")) return;
+      reading = true;
+      const version = latest;
       try {
-        const html = watchedSkin(await call<SkinRead>("activeSkin"));
-        if (html && sessionStorage.getItem("followActive")) {
+        const html = await watchedSkin(await call<SkinRead>("activeSkin"));
+        if (
+          version === latest &&
+          html &&
+          sessionStorage.getItem("followActive")
+        ) {
           await applySkin(html);
           setSkin(html);
         }
       } catch {
-        sessionStorage.removeItem("followActive");
-        fail("皮肤文件已不可用，保留最近一次内容");
+        if (version === latest)
+          fail("无法更新皮肤，保留最近一次内容，请检查文件和模块路径");
+      } finally {
+        reading = false;
       }
     }, 1200);
     const off = listen<boolean>("skin-watch", (e) => {
@@ -334,7 +408,9 @@ function App() {
   const [claudeLive, setClaudeLive] = useState(() =>
     preference("claudeLive", false),
   );
-  const [tab, setTab] = useState("");
+  const [tab, setTab] = useState(() =>
+    preference<string>("selectedQuotaTab", ""),
+  );
   const [live, setLive] = useState(() => preference("live", false));
   const [tray, setTray] = useState(() => preference("tray", [false, false]));
   const [used, setUsed] = useState(() => preference("used", false));
@@ -352,7 +428,34 @@ function App() {
   const selected = order.filter((id) => enabled(id));
   const activeTab = selected.includes(tab) ? tab : selected[0];
   const tabs = [...selected, ...order.filter((id) => !enabled(id))];
+  const strip = useRef<HTMLDivElement>(null);
   const scrollTarget = useRef(false);
+  function revealCard(id: string, animate: boolean) {
+    const row = strip.current;
+    const card = document.getElementById("card-" + id);
+    if (!row || !card) return;
+    scrollTarget.current = true;
+    row.scrollTo({
+      left:
+        row.scrollLeft +
+        card.getBoundingClientRect().left -
+        row.getBoundingClientRect().left,
+      behavior:
+        animate && !matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "smooth"
+          : "instant",
+    });
+  }
+  const productOrder = selected.join(",");
+  useEffect(() => {
+    if (!classic || settings || !status || !activeTab) return;
+    if (tab !== activeTab) setTab(activeTab);
+    revealCard(activeTab, false);
+  }, [classic, settings, !!status, productOrder]);
+  useEffect(() => {
+    if (classic && !settings && tab && tab === activeTab)
+      localStorage.setItem("selectedQuotaTab", JSON.stringify(tab));
+  }, [tab, activeTab, classic, settings]);
   function dropTab(from: string, before?: string) {
     if (!tabs.includes(from) || from === before) return;
     const next = tabs.filter((id) => id !== from);
@@ -372,8 +475,17 @@ function App() {
   useEffect(() => {
     if (subscription && !focused) selectSubscription("");
   }, [subscription, focused]);
+  const [refreshing, refresh] = useState<string[]>([]);
   async function load(only?: string) {
     const n = ++seq.current;
+    refresh(only ? [only] : selected);
+    try {
+      await readQuotas(n, only);
+    } finally {
+      if (seq.current === n) refresh([]);
+    }
+  }
+  async function readQuotas(n: number, only?: string) {
     const [s, snapshot] = await Promise.all([
       call<Status>("status"),
       invoke<Snapshot | null>("local_status"),
@@ -392,6 +504,7 @@ function App() {
     if (snapshot)
       local.codex = {
         id: "codex",
+        planLabel: codexPlan(snapshot.plan),
         source: "local",
         status: "ok",
         fetchedAt: snapshot.at,
@@ -426,7 +539,11 @@ function App() {
         }
         const current = await call<Quota | null>(id).catch(() => null);
         if (seq.current !== n) return;
-        if (current) local[id] = current;
+        if (current)
+          local[id] =
+            id === "codex"
+              ? { ...current, planLabel: codexPlan(current.planLabel) }
+              : current;
         else if (local[id]) local[id].message = "实时查询不可用，显示最近快照";
         else
           local[id] = {
@@ -1164,20 +1281,21 @@ function App() {
                     }
                     onClick={() => {
                       if (!enabled(id)) return setSettings(true, 2);
-                      scrollTarget.current = true;
                       setTab(id);
-                      document.getElementById("card-" + id)?.scrollIntoView({
-                        behavior: matchMedia("(prefers-reduced-motion: reduce)")
-                          .matches
-                          ? "instant"
-                          : "smooth",
-                        block: "nearest",
-                        inline: "start",
-                      });
+                      revealCard(id, true);
                     }}
                   >
                     <Logo id={id} />
-                    {enabled(id) && !quotas[id]?.meters.length ? " •" : ""}
+                    {enabled(id) &&
+                      !refreshing.includes(id) &&
+                      quotas[id] &&
+                      (quotas[id].status !== "ok" ||
+                        quotas[id].pauseReason) && (
+                        <span
+                          className="warning-dot"
+                          aria-label="额度读取异常"
+                        />
+                      )}
                   </button>
                 ))}
                 <span
@@ -1198,16 +1316,19 @@ function App() {
             )}
             <div
               className="providers"
+              ref={strip}
+              tabIndex={classic && selected.length > 2 ? 0 : undefined}
               onWheel={() => (scrollTarget.current = false)}
               onPointerDown={() => (scrollTarget.current = false)}
               onKeyDown={() => (scrollTarget.current = false)}
               onScroll={(e) => {
-                if (!classic || scrollTarget.current) return;
+                if (!classic || scrollTarget.current || selected.length <= 2)
+                  return;
                 const el = e.currentTarget;
                 const pos =
                   el.scrollLeft + el.clientWidth >= el.scrollWidth - 1
                     ? selected.length - 1
-                    : Math.round(el.scrollLeft / ((el.clientWidth + 7) / 2));
+                    : Math.round(el.scrollLeft / ((el.clientWidth + 8) / 2));
                 if (selected[pos]) setTab(selected[pos]);
               }}
             >
@@ -1216,6 +1337,7 @@ function App() {
                 : selected
               ).map((id) => (
                 <Meter
+                  classic={classic}
                   key={id}
                   id={id}
                   active={
@@ -1224,7 +1346,11 @@ function App() {
                         (id === "claude" ? "claude-code" : id)
                       : focused === id
                   }
-                  q={quotas[id]}
+                  q={
+                    quotas[id]
+                      ? { ...quotas[id], refreshing: refreshing.includes(id) }
+                      : undefined
+                  }
                   repair={() =>
                     id === "cursor" || id === "zcode"
                       ? setSettings(true, 2)
@@ -1330,15 +1456,16 @@ function App() {
               }}
               classic={classic}
               skin={skin}
-              quotas={selected.map(
-                (id) =>
-                  quotas[id] ?? {
-                    id,
-                    status: "no_data",
-                    source: "",
-                    meters: [],
-                    fetchedAt: "",
-                  },
+              quotas={selected.map((id) =>
+                quotas[id]
+                  ? { ...quotas[id], refreshing: refreshing.includes(id) }
+                  : {
+                      id,
+                      status: "no_data",
+                      source: "",
+                      meters: [],
+                      fetchedAt: "",
+                    },
               )}
               tray={tray}
               tick={tick}
