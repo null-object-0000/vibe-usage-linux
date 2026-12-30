@@ -544,10 +544,6 @@ footer button + button {
 .row.amber {
   color: #b8873b;
 }
-.panel:not(.classic) .tooltip.above {
-  top: auto;
-  bottom: 100%;
-}
 .tooltip {
   max-height: calc(50vh - 55px);
   overflow: auto;
@@ -779,7 +775,7 @@ footer button + button {
   .tab-marker {
     transition: transform 0.25s ease-in-out;
   }
-  .chart svg path[stroke-width="1.25"] {
+  .chart svg path[stroke-width="1.5"] {
     animation: plot-in 0.28s ease-in-out;
   }
   @keyframes plot-in {
@@ -881,7 +877,7 @@ footer button + button {
 .usage-figures[inert] .metrics {
   opacity: 0.38;
 }
-.usage-figures[inert] :is(.chart, details) {
+.usage-figures[inert] :is(.chart svg, .chart-axis, details) {
   opacity: 0.3;
 }
 .usage-figures[inert] .chart-readout {
@@ -1031,10 +1027,6 @@ footer button + button {
   top: 58px;
   bottom: auto;
 }
-.modern-figures button:nth-last-child(-n + 2) .figure-hint {
-  left: auto;
-  right: 0;
-}
 .modern-figures .figure-hint span {
   display: block;
 }
@@ -1114,4 +1106,210 @@ footer button + button {
 }
 .work-summary b + span {
   margin-left: 16px;
+}
+.modern-chart {
+  padding: 0;
+  margin-top: 10px;
+  --fill-top: 0.16;
+  --fill-bottom: 0;
+  --marker: #fff;
+}
+:root[data-theme="dark"] .modern-chart {
+  --fill-top: 0.28;
+  --fill-bottom: 0.02;
+  --marker: #1b1e23;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .modern-chart {
+    --fill-top: 0.28;
+    --fill-bottom: 0.02;
+    --marker: #1b1e23;
+  }
+}
+.modern-chart svg {
+  display: block;
+  height: 128px;
+}
+.modern-chart .chart-axis {
+  margin-top: 2px;
+  height: 18px;
+  align-items: center;
+}
+.modern-chart .hover-dot {
+  fill: var(--marker);
+}
+.modern-chart .chart-peak,
+.modern-chart .chart-readout {
+  transform: none;
+  pointer-events: none;
+}
+.modern-chart .chart-peak {
+  line-height: 12px;
+}
+.modern-chart .chart-readout {
+  max-width: 100%;
+  width: max-content;
+}
+.modern-chart .chart-readout:not(.table) {
+  height: 22px;
+  border-radius: 6px;
+}
+.modern-chart .chart-readout.table {
+  min-width: 0;
+  border-radius: 8px;
+}
+.modern-chart .chart-readout.table > span {
+  color: var(--ink);
+  font-weight: 500;
+  display: block;
+  margin-bottom: 2px;
+}
+.modern-chart .chart-readout .row {
+  margin: 0;
+  gap: 14px;
+  justify-content: space-between;
+  height: 16px;
+}
+.modern-chart .chart-readout .row span {
+  font-family: Schibsted, system-ui;
+}
+.modern-chart .chart-readout .row b {
+  font-weight: 400;
+}
+.modern-figures .figure-hint {
+  width: max-content;
+  right: auto;
+}
+.usage-figures[inert] :is(.axis-tick, .figure-hint) {
+  display: none;
+}
+.quota-fold {
+  position: relative;
+}
+.quota-fold > button {
+  width: 100%;
+  padding: 4px 0;
+  gap: 8px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.quota-fold > button > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 116px;
+}
+.fold-alert {
+  color: #dc8211;
+}
+.quota-fold:hover .tooltip,
+.quota-fold:has(:focus-visible) .tooltip {
+  display: block;
+}
+.panel:not(.classic) .tooltip {
+  left: -8px;
+  right: auto;
+  top: calc(100% + 3px);
+  width: max-content;
+  min-width: 180px;
+  max-width: calc(100vw - 48px);
+  padding: 8px 11px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.panel:not(.classic) .tooltip p {
+  margin: 0;
+}
+.panel:not(.classic) .tooltip:not(:has(button)):not(.pinned):not(.clipped) {
+  pointer-events: none;
+}
+.panel:not(.classic)
+  .provider:focus-within:not(:hover):not(:has(:focus-visible))
+  .tooltip:not(.pinned) {
+  display: none;
+}
+.panel:not(.classic) .provider + .provider {
+  border-top: 0;
+}
+.more-quotas {
+  margin: 4px -8px 0;
+  padding: 6px 8px;
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  border-radius: 8px;
+}
+.fold-summary {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 7px;
+  margin-bottom: 8px;
+}
+.fold-grid {
+  display: grid;
+  gap: 6px 12px;
+  align-items: baseline;
+}
+.fold-item {
+  display: contents;
+}
+.fold-item small {
+  font:
+    11px Jet,
+    system-ui;
+  color: var(--sub);
+}
+.fold-item b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.fold-item b.red {
+  color: #d65142;
+}
+.fold-item b.amber {
+  color: #b8873b;
+}
+.panel:not(.classic) .quota-list {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 6px 14px;
+  align-items: baseline;
+  font:
+    11px/15px Jet,
+    system-ui;
+  color: var(--sub);
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.panel:not(.classic) .quota-detail,
+.panel:not(.classic) .quota-detail > .row {
+  display: contents;
+}
+.panel:not(.classic) .quota-list small {
+  grid-column: 1/-1;
+  padding-left: 10px;
+}
+.quota-list .quota-percent {
+  font-weight: 500;
+  color: var(--ink);
+  text-align: right;
+}
+.quota-repair {
+  white-space: nowrap;
+  font-size: 12px;
+  padding: 0 3px;
+}
+.quota-note {
+  display: block;
+  margin-top: 8px;
+  color: var(--sub);
+  font-size: 11px;
+}
+.plot-loading {
+  position: absolute;
+  inset: 0 0 20px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--sub);
 }

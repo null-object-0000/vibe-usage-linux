@@ -69,7 +69,12 @@ try {
                 resetsAt: new Date(now + 3600000 * (i ? 40 : 3)).toISOString(),
               })),
             });
-            const products = ["cursor", "grok"].map((id) => ({
+            const folded = location.search === "?folded";
+            const products = (
+              folded
+                ? ["cursor", "grok", "kimi-code", "zcode"]
+                : ["cursor", "grok"]
+            ).map((id) => ({
               id,
               detected: true,
             }));
@@ -122,7 +127,25 @@ try {
                               claude: quota("claude", 64, 69),
                             }
                           : action === "quota"
-                            ? [quota("cursor", 59), quota("grok", 12)]
+                            ? [
+                                quota("cursor", 59),
+                                folded && !window.retried
+                                  ? {
+                                      ...quota("grok", 12),
+                                      meters: [],
+                                      status: "error",
+                                    }
+                                  : quota("grok", 12),
+                                ...(folded
+                                  ? [
+                                      quota("kimi-code", 56, 77),
+                                      {
+                                        ...quota("zcode", 27),
+                                        planLabel: "Long plan ".repeat(32),
+                                      },
+                                    ]
+                                  : []),
+                              ]
                             : action === "sources"
                               ? { supported: [], roots: {}, sources: [] }
                               : action === "usage"
@@ -154,6 +177,13 @@ try {
             const api = window.__TAURI_INTERNALS__;
             const invoke = api.invoke;
             api.invoke = (cmd, args) => {
+              if (
+                args?.action === "quota" &&
+                folded &&
+                args.payload.length === 1 &&
+                args.payload[0] === "grok"
+              )
+                window.retried = true;
               if (args?.action === "previewData")
                 return Promise.resolve({
                   html: '<a href="https://example.invalid/secret">blocked</a>\n<script>throw new Error("private detail")</script>\n<script>vibeUsage.action("quit",{private:"argument"})</script>',
@@ -302,11 +332,52 @@ try {
               await values.nth(0).locator(".figure-hint").innerText(),
               /46\.2800/,
             );
+            const edge = async (right, table) => {
+              const chart = p.locator(".modern-chart");
+              const rect = await chart.boundingBox();
+              await p.mouse.move(
+                rect.x + (right ? rect.width - 1 : 1),
+                rect.y + 70,
+              );
+              await p.waitForFunction(
+                ([right, table]) => {
+                  const tip = document.querySelector(".chart-readout");
+                  const marker = document.querySelector(".hover-dot");
+                  if (
+                    !tip ||
+                    !marker ||
+                    tip.classList.contains("table") !== table
+                  )
+                    return false;
+                  const r = tip.getBoundingClientRect(),
+                    m = marker.getBoundingClientRect(),
+                    peak = document
+                      .querySelector(".chart-peak")
+                      .getBoundingClientRect();
+                  return (
+                    (right ? m.x > innerWidth / 2 : m.x < innerWidth / 2) &&
+                    r.left >= 0 &&
+                    r.right <= innerWidth &&
+                    (r.right <= peak.left ||
+                      r.left >= peak.right ||
+                      r.top >= peak.bottom ||
+                      r.bottom <= peak.top) &&
+                    (!table || (right ? r.right < m.left : r.left > m.right))
+                  );
+                },
+                [right, table],
+              );
+              assert.equal(await chart.locator(".end-dot").count(), 1);
+            };
+            await edge(false, false);
+            await edge(true, false);
             await values.nth(0).click();
             assert.match(await values.nth(0).innerText(), /¥/);
             await values.nth(1).click();
             await values.nth(1).click();
             assert.match(await values.nth(1).innerText(), /万|亿/);
+            await edge(false, true);
+            await edge(true, true);
             await p.locator(".chart svg").hover();
             await p.waitForSelector(".chart-readout.table");
             assert.match(
@@ -401,6 +472,39 @@ try {
             );
           }
           if (!classic) {
+            await p.goto("http://localhost/index.html?folded");
+            const fold = p.locator(".quota-fold button");
+            await fold.hover();
+            await p.waitForSelector(".fold-grid");
+            assert.equal(await p.locator(".fold-item").count(), 3);
+            assert.equal(await fold.locator("svg").count(), 3);
+            await p.getByText("77%", { exact: true }).first().waitFor();
+            await fold.click();
+            await p.waitForSelector("#more-quotas #card-zcode");
+            assert.ok(
+              (await fold.boundingBox()).y <
+                (await p.locator("#more-quotas").boundingBox()).y,
+            );
+            await p.locator("#card-grok .quota-repair").click();
+            await p.locator("#card-grok .meter").waitFor();
+            await p.setViewportSize({ width: 420, height: 360 });
+            await p.locator("#card-zcode .brand").hover();
+            await p.waitForSelector("#card-zcode .tooltip");
+            await p.waitForFunction(() => {
+              const r = document
+                .querySelector("#card-zcode .tooltip")
+                .getBoundingClientRect();
+              return (
+                r.left >= 0 &&
+                r.right <= innerWidth &&
+                r.top >= 0 &&
+                r.bottom <= innerHeight - 36
+              );
+            });
+            await p.setViewportSize({ width: 520, height: 606 });
+            await fold.click();
+            await p.waitForSelector("#more-quotas", { state: "detached" });
+            await p.goto("http://localhost/index.html");
             await p.evaluate(async () => {
               localStorage.setItem(
                 "skin",

@@ -1,13 +1,7 @@
+import { QuotaFold, useQuotaPopover } from "./QuotaFold";
 import { watchedSkin, type SkinRead } from "./packages";
 import { applySkin, loadSkin } from "./activeSkin";
-import {
-  codexPlan,
-  classicRows,
-  alertFor,
-  pace,
-  remainder,
-  quotaMessage,
-} from "./pace";
+import { codexPlan, classicRows, alertFor, pace, quotaMessage } from "./pace";
 import { Sources } from "./Sources";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { createRoot } from "react-dom/client";
@@ -94,6 +88,7 @@ function Meter({
   const alert = alertFor(q);
   const high = alert.tone !== "neutral";
   const [above, flip] = useState(false);
+  const popover = useQuotaPopover(!classic);
   const badge = q?.pauseReason
     ? "暂停读取"
     : stale
@@ -110,22 +105,23 @@ function Meter({
       ? q.resetCreditsCount
       : undefined;
   const info = quotaMessage(q);
+  const canRepair = q && !q.pauseReason && (!q.meters.length || stale);
+  const repairLabel =
+    id === "cursor" || id === "zcode" ? "前往订阅设置" : "重新读取";
   const [showAll, fold] = useState(false);
   const primary: ReturnType<typeof classicRows> = classic
     ? classicRows(q)
     : (q?.meters.filter((m) => m.id !== "on-demand") ?? []);
   const [anchor, position] = useState({ left: 0, top: 0 });
   function locate(el: HTMLElement) {
+    if (!classic) return;
     const rect = el.getBoundingClientRect();
-    const above = classic
-      ? rect.top - 44 > innerHeight - rect.bottom - 36
-      : rect.bottom > innerHeight / 2;
+    const above = rect.top - 44 > innerHeight - rect.bottom - 36;
     flip(above);
-    if (classic)
-      position({
-        left: Math.min(innerWidth - 292, Math.max(12, rect.left)),
-        top: above ? rect.top : rect.bottom,
-      });
+    position({
+      left: Math.min(innerWidth - 292, Math.max(12, rect.left)),
+      top: above ? rect.top : rect.bottom,
+    });
   }
   return (
     <div
@@ -214,6 +210,11 @@ function Meter({
             <small>{info}</small>
           )}
         </button>
+        {!classic && canRepair && (
+          <button className="quota-repair" onClick={repair}>
+            {repairLabel} ›
+          </button>
+        )}
       </div>
       {classic && primary.length > 3 && (
         <button
@@ -232,6 +233,8 @@ function Meter({
         ›
       </button>
       <div
+        ref={popover}
+        role="tooltip"
         style={
           classic
             ? { ...anchor, transform: above ? "translateY(-100%)" : "none" }
@@ -250,27 +253,41 @@ function Meter({
               {!!credits && <span>重置券 {credits} 张</span>}
             </span>
           )}
-          {at && stamp(at)} {q?.source === "local" ? "本地快照" : ""}{" "}
-          {q?.meters.map((m, i) => (
-            <span key={i}>
-              <span className="row">
-                {m.label === "Month" ? "mo" : m.label}{" "}
-                {(m.resetsAt && Date.parse(m.resetsAt) <= Date.now()) || stale
-                  ? "已过期"
-                  : Math.round(used ? m.utilization : 100 - m.utilization) +
-                    "%"}
-                <span>{m.resetsAt && stamp(m.resetsAt) + " 重置"}</span>
-              </span>
-              {!stale && pace(m).comment && <small>{pace(m).comment}</small>}
-              {!stale &&
-                m.breakdown?.map((part) => (
-                  <small key={part.label} className="row">
-                    {part.label}
-                    <span>已用 {Math.round(part.utilization)}%</span>
-                  </small>
-                ))}
+          {classic && (
+            <>
+              {at && stamp(at)} {q?.source === "local" ? "本地快照" : ""}{" "}
+            </>
+          )}
+          {!!q?.meters.length && (
+            <span className="quota-list">
+              {q?.meters.map((m, i) => (
+                <span className="quota-detail" key={i}>
+                  <span className="row">
+                    <span>{m.label === "Month" ? "mo" : m.label}</span>{" "}
+                    <span className="quota-percent">
+                      {(m.resetsAt && Date.parse(m.resetsAt) <= Date.now()) ||
+                      stale
+                        ? "已过期"
+                        : Math.round(
+                            used ? m.utilization : 100 - m.utilization,
+                          ) + "%"}
+                    </span>
+                    <span>{m.resetsAt && stamp(m.resetsAt) + " 重置"}</span>
+                  </span>
+                  {!stale && pace(m).comment && (
+                    <small>{pace(m).comment}</small>
+                  )}
+                  {!stale &&
+                    m.breakdown?.map((part) => (
+                      <small key={part.label} className="row">
+                        {part.label}
+                        <span>已用 {Math.round(part.utilization)}%</span>
+                      </small>
+                    ))}
+                </span>
+              ))}
             </span>
-          ))}
+          )}
           {q?.extraUsage?.enabled && (
             <span className="row">
               按量付费
@@ -286,10 +303,13 @@ function Meter({
             <span className={"row " + alert.tone}>{alert.comment}</span>
           )}
           {q?.meters.length ? q.message : info}
-          {!q?.pauseReason && q && (!q.meters.length || stale) && (
-            <button onClick={repair}>
-              {id === "cursor" || id === "zcode" ? "前往订阅设置" : "重新读取"}
-            </button>
+          {!classic && at && (
+            <span className="quota-note">
+              {stamp(at)} {q?.source === "local" ? "本地快照" : ""}
+            </span>
+          )}
+          {classic && canRepair && (
+            <button onClick={repair}>{repairLabel}</button>
           )}
         </p>
       </div>
@@ -822,6 +842,41 @@ function App() {
       <button onClick={() => act("web")}>网页版 ↗</button>
       <button onClick={() => act("web", "rank")}>排行榜 ↗</button>
     </>
+  );
+  const folded = !classic && selected.length >= 5;
+  const renderMeter = (id: string) => (
+    <Meter
+      classic={classic}
+      key={id}
+      id={id}
+      active={
+        classic
+          ? filters.source === (id === "claude" ? "claude-code" : id)
+          : focused === id
+      }
+      q={
+        quotas[id]
+          ? { ...quotas[id], refreshing: refreshing.includes(id) }
+          : undefined
+      }
+      repair={() =>
+        id === "cursor" || id === "zcode"
+          ? setSettings(true, 2)
+          : void act("quotaOnly", id)
+      }
+      used={used}
+      choose={() => {
+        if (!classic) {
+          if (selected.length > 1) selectSubscription(focused === id ? "" : id);
+          return;
+        }
+        const source = id === "claude" ? "claude-code" : id;
+        change({
+          ...filters,
+          source: filters.source === source ? "" : source,
+        });
+      }}
+    />
   );
   return (
     <main
@@ -1360,64 +1415,28 @@ function App() {
                 if (selected[pos]) setTab(selected[pos]);
               }}
             >
-              {(!classic && selected.length >= 5 && !more
-                ? selected.slice(0, 3)
-                : selected
-              ).map((id) => (
-                <Meter
-                  classic={classic}
-                  key={id}
-                  id={id}
-                  active={
-                    classic
-                      ? filters.source ===
-                        (id === "claude" ? "claude-code" : id)
-                      : focused === id
-                  }
-                  q={
-                    quotas[id]
-                      ? { ...quotas[id], refreshing: refreshing.includes(id) }
-                      : undefined
-                  }
-                  repair={() =>
-                    id === "cursor" || id === "zcode"
-                      ? setSettings(true, 2)
-                      : void act("quotaOnly", id)
-                  }
-                  used={used}
-                  choose={() => {
-                    if (!classic) {
-                      if (selected.length > 1)
-                        selectSubscription(focused === id ? "" : id);
-                      return;
-                    }
-                    const source = id === "claude" ? "claude-code" : id;
-                    change({
-                      ...filters,
-                      source: filters.source === source ? "" : source,
-                    });
-                  }}
-                />
-              ))}
+              {(folded ? selected.slice(0, 3) : selected).map(renderMeter)}
             </div>
             {!selected.length && (
               <button onClick={() => setSettings(true, 2)}>
                 选择要显示的订阅
               </button>
             )}
-            {!classic && selected.length >= 5 && (
-              <button onClick={() => expand(!more)}>
-                {more ? (
-                  "收起"
-                ) : (
-                  <>
-                    其余 {selected.length - 3} 个{" "}
-                    <small>
-                      {remainder(selected.slice(3).map((id) => quotas[id]))}
-                    </small>
-                  </>
+            {folded && (
+              <>
+                <QuotaFold
+                  ids={selected.slice(3)}
+                  quotas={quotas}
+                  used={used}
+                  open={more}
+                  toggle={() => expand(!more)}
+                />
+                {more && (
+                  <div id="more-quotas" className="more-quotas">
+                    {selected.slice(3).map(renderMeter)}
+                  </div>
                 )}
-              </button>
+              </>
             )}
           </section>
           {status.linked && !ticket ? (

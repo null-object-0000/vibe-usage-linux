@@ -1,3 +1,5 @@
+import { curvePath } from "./plot";
+import { usePlotLayout } from "./usePlotLayout";
 import { RecentFigures } from "./RecentFigures";
 import { chartLabels, duration, peakText } from "./recent";
 import { glyphs } from "./glyphs";
@@ -27,6 +29,7 @@ function Chart({
   points,
   index,
   hourly,
+  loading,
   cny,
   chinese,
   now,
@@ -39,6 +42,7 @@ function Chart({
   points: [number, number[]][];
   index: number;
   hourly: boolean;
+  loading: boolean;
   cny: boolean;
   chinese: boolean;
   now: number;
@@ -82,39 +86,14 @@ function Chart({
         ? 440
         : (440 * ((Math.max(t, span.from) + end(i)) / 2 - span.from)) /
           Math.max(1, span.to - span.from),
-    120 - (v[index] / (peak || 1)) * 107,
+    classic
+      ? 120 - (v[index] / (peak || 1)) * 107
+      : 126.5 - (v[index] / (peak || 1)) * 108,
   ]);
   const curve = xy.filter((_, j) => known(j));
-  if (known(0) && curve.length) curve.unshift([0, rolling ? curve[0][1] : 120]);
-  const path = curve
-    .map(([x, y], i) => {
-      if (!i) return "M" + x + " " + y;
-      const [a, b] = curve[i - 1],
-        dx = (x - a) / 3;
-      const slope = (j: number) => {
-        const l = curve[j - 1],
-          r = curve[j + 1];
-        if (!l || !r) return 0;
-        const left = curve[j][1] - l[1],
-          right = r[1] - curve[j][1];
-        return left * right > 0 ? (2 * left * right) / (left + right) / 3 : 0;
-      };
-      return (
-        "C" +
-        (a + dx) +
-        " " +
-        (b + slope(i - 1)) +
-        " " +
-        (x - dx) +
-        " " +
-        (y - slope(i)) +
-        " " +
-        x +
-        " " +
-        y
-      );
-    })
-    .join(" ");
+  if (known(0) && curve.length && curve[0][0] > 0)
+    curve.unshift([0, rolling ? curve[0][1] : 126.5]);
+  const path = classic ? "" : curvePath(curve);
   const i = Math.min(cursor ?? xy.length - 1, xy.length - 1);
   const values = points[i][1];
   const rows = !known(i)
@@ -153,8 +132,14 @@ function Chart({
               : []),
           ]
         : [];
-  const peakX =
-    xy[points.findIndex((p, j) => known(j) && p[1][index] === peak)]?.[0] ?? 0;
+  const peakX = curve.find((p) => p[1] === 18.5)?.[0] ?? 0;
+  const plot = usePlotLayout(
+    classic,
+    peak > 0 ? peakX / 440 : -1,
+    xy[i][0] / 440,
+    xy[i][1],
+    cursor !== undefined,
+  );
   const label = (t: number) =>
     new Date(t).toLocaleString(
       "zh-CN",
@@ -164,7 +149,8 @@ function Chart({
     );
   return (
     <div
-      className="chart"
+      ref={plot}
+      className={classic ? "chart" : "chart modern-chart"}
       onMouseLeave={() => set(undefined)}
       onMouseMove={(e) => {
         if (performance.now() < resumeAt.current) return;
@@ -183,28 +169,31 @@ function Chart({
         <small>{display(peak, index)}</small>
       ) : (
         peak > 0 && (
-          <small
-            className="chart-peak"
-            style={{
-              left: peakX < 40 ? 0 : peakX > 400 ? "auto" : peakX / 4.4 + "%",
-              right: peakX > 400 ? 0 : "auto",
-              transform: peakX < 40 || peakX > 400 ? "none" : undefined,
-            }}
-          >
+          <small className="chart-peak">
             {peakText(peak, index, cny, chinese)}
           </small>
         )
       )}
-      {cursor !== undefined && (
+      {loading && (
+        <span className="plot-loading">
+          <span className="quota-spin" />
+          加载中
+        </span>
+      )}
+      {!loading && cursor !== undefined && (
         <div
           className={"chart-readout" + (rows.length ? " table" : "")}
-          style={{
-            left: "clamp(82px, " + xy[i][0] / 4.4 + "%, 100% - 82px)",
-            top: Math.max(
-              0,
-              xy[i][1] - (rows.length ? rows.length * 16 + 29 : 20),
-            ),
-          }}
+          style={
+            classic
+              ? {
+                  left: "clamp(82px, " + xy[i][0] / 4.4 + "%, 100% - 82px)",
+                  top: Math.max(
+                    0,
+                    xy[i][1] - (rows.length ? rows.length * 16 + 29 : 20),
+                  ),
+                }
+              : undefined
+          }
         >
           <span>
             {!classic
@@ -225,22 +214,44 @@ function Chart({
           )}
         </div>
       )}
-      <svg viewBox="0 0 440 125" preserveAspectRatio="none">
+      <svg
+        viewBox={classic ? "0 0 440 125" : "0 0 440 128"}
+        preserveAspectRatio="none"
+      >
         <defs>
           <linearGradient id="fade" x2="0" y2="1">
-            <stop stopColor="currentColor" stopOpacity=".30" />
-            <stop offset="1" stopColor="currentColor" stopOpacity=".01" />
+            <stop stopColor="currentColor" stopOpacity="var(--fill-top,.30)" />
+            <stop
+              offset="1"
+              stopColor="currentColor"
+              stopOpacity="var(--fill-bottom,.01)"
+            />
           </linearGradient>
         </defs>
-        {[13, 120].map((y) => (
-          <path
-            key={y}
-            d={"M0 " + y + "h440"}
-            stroke="currentColor"
-            strokeOpacity=".16"
-            strokeDasharray="3 4"
-          />
-        ))}
+        {classic &&
+          [13, 120].map((y) => (
+            <path
+              key={y}
+              d={"M0 " + y + "h440"}
+              stroke="currentColor"
+              strokeOpacity=".16"
+              strokeDasharray="3 4"
+            />
+          ))}
+        {!classic && (
+          <>
+            <path d="M0 127.5h440" stroke="currentColor" opacity=".14" />
+            {labels.ticks.map((t) => (
+              <path
+                className="axis-tick"
+                key={t.x}
+                d={"M" + t.x * 440 + " 124v4"}
+                stroke="currentColor"
+                opacity=".2"
+              />
+            ))}
+          </>
+        )}
         {classic
           ? xy.map(
               ([x, y], j) =>
@@ -260,28 +271,41 @@ function Chart({
           : curve.length > 0 && (
               <>
                 <path
-                  d={path + " L440 120H" + curve[0][0] + "Z"}
+                  d={path + " L440 128H" + curve[0][0] + "Z"}
                   fill="url(#fade)"
                 />
                 <path
                   d={path}
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="1.25"
+                  strokeWidth="1.5"
+                  strokeOpacity=".92"
+                  strokeLinecap="round"
                   strokeLinejoin="round"
                 />
-                <path
-                  d={"M" + xy[i][0] + " 0V120"}
-                  stroke="currentColor"
-                  opacity={cursor === undefined ? 0 : 0.28}
+                <circle
+                  className="end-dot"
+                  cx={curve.at(-1)![0]}
+                  cy={curve.at(-1)![1]}
+                  r="3"
+                  fill="currentColor"
                 />
-                {known(i) && (
-                  <circle
-                    cx={xy[i][0]}
-                    cy={xy[i][1]}
-                    r={cursor === undefined ? 3 : 4}
-                    fill="currentColor"
-                  />
+                {!loading && cursor !== undefined && known(i) && (
+                  <>
+                    <path
+                      d={"M" + xy[i][0] + " " + xy[i][1] + "V128"}
+                      stroke="currentColor"
+                      opacity=".3"
+                    />
+                    <circle
+                      className="hover-dot"
+                      cx={xy[i][0]}
+                      cy={xy[i][1]}
+                      r="4"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                    />
+                  </>
                 )}
               </>
             )}
@@ -745,6 +769,7 @@ export function Dashboard({
             <div className="chart-empty">暂无数据</div>
           ) : (
             <Chart
+              loading={!!retaining}
               now={report!.now}
               cny={cny}
               chinese={chinese}
