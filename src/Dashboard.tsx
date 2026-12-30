@@ -1,3 +1,5 @@
+import { RecentFigures } from "./RecentFigures";
+import { chartLabels, duration, peakText } from "./recent";
 import { glyphs } from "./glyphs";
 import { Distribution } from "./Distribution";
 import { useState, useEffect, useMemo, useRef } from "react";
@@ -25,6 +27,9 @@ function Chart({
   points,
   index,
   hourly,
+  cny,
+  chinese,
+  now,
 }: {
   span: ReturnType<typeof range>;
   rolling: boolean;
@@ -34,6 +39,9 @@ function Chart({
   points: [number, number[]][];
   index: number;
   hourly: boolean;
+  cny: boolean;
+  chinese: boolean;
+  now: number;
 }) {
   const [cursor, set] = useState<number>();
   const resumeAt = useRef(0);
@@ -52,10 +60,21 @@ function Chart({
       window.removeEventListener("scroll", suspend, true);
     };
   }, []);
-  const peak = Math.max(...points.map((p) => p[1][index]), 0);
+
   const end = (i: number) => points[i + 1]?.[0] ?? span.to;
   const known = (i: number) =>
     index !== 3 || !since || Date.parse(since) < end(i);
+  const peak = Math.max(
+    ...points.map((p, j) => (known(j) ? p[1][index] : 0)),
+    0,
+  );
+  const labels = chartLabels(
+    points.map((p) => p[0]),
+    span.from,
+    span.to,
+    hourly,
+    now,
+  );
   const xy = points.map(([t, v], i) => [
     classic
       ? ((i + 0.5) * 440) / points.length
@@ -109,17 +128,33 @@ function Chart({
         ]
       : index === 3
         ? [
-            ["活跃", format(values[3], 3, true)],
+            [
+              "活跃",
+              classic ? format(values[3], 3, true) : duration(values[3]),
+            ],
             ...(values[6] > 0
               ? [
-                  ["AI 工时", format(values[6], 3, true)],
+                  [
+                    "AI 工时",
+                    classic ? format(values[6], 3, true) : duration(values[6]),
+                  ],
                   ...(values[3] > 0
-                    ? [["平均并行", (values[6] / values[3]).toFixed(1)]]
+                    ? [
+                        [
+                          "平均并行",
+                          (classic
+                            ? values[6] / values[3]
+                            : Math.max(1, values[6] / values[3])
+                          ).toFixed(1),
+                        ],
+                      ]
                     : []),
                 ]
               : []),
           ]
         : [];
+  const peakX =
+    xy[points.findIndex((p, j) => known(j) && p[1][index] === peak)]?.[0] ?? 0;
   const label = (t: number) =>
     new Date(t).toLocaleString(
       "zh-CN",
@@ -144,7 +179,22 @@ function Chart({
         );
       }}
     >
-      <small>{display(peak, index)}</small>
+      {classic ? (
+        <small>{display(peak, index)}</small>
+      ) : (
+        peak > 0 && (
+          <small
+            className="chart-peak"
+            style={{
+              left: peakX < 40 ? 0 : peakX > 400 ? "auto" : peakX / 4.4 + "%",
+              right: peakX > 400 ? 0 : "auto",
+              transform: peakX < 40 || peakX > 400 ? "none" : undefined,
+            }}
+          >
+            {peakText(peak, index, cny, chinese)}
+          </small>
+        )
+      )}
       {cursor !== undefined && (
         <div
           className={"chart-readout" + (rows.length ? " table" : "")}
@@ -157,9 +207,11 @@ function Chart({
           }}
         >
           <span>
-            {hourly
-              ? stamp(Math.max(points[i][0], span.from))
-              : label(points[i][0])}
+            {!classic
+              ? labels.period(i)
+              : hourly
+                ? stamp(Math.max(points[i][0], span.from))
+                : label(points[i][0])}
           </span>
           {rows.length ? (
             rows.map(([k, v]) => (
@@ -234,15 +286,27 @@ function Chart({
               </>
             )}
       </svg>
-      <div className="row">
-        {[0, 0.33, 0.66, 1].map((p) => (
-          <small key={p}>
-            {p === 1 && Math.abs(points.at(-1)![0] - Date.now()) < 3600000
-              ? "现在"
-              : label(points[Math.round((points.length - 1) * p)][0])}
-          </small>
-        ))}
-      </div>
+      {!classic ? (
+        <div className="chart-axis">
+          <small>{labels.start}</small>
+          {labels.ticks.map((t) => (
+            <small key={t.x} style={{ left: t.x * 100 + "%" }}>
+              {t.label}
+            </small>
+          ))}
+          <small>{labels.end}</small>
+        </div>
+      ) : (
+        <div className="row">
+          {[0, 0.33, 0.66, 1].map((p) => (
+            <small key={p}>
+              {p === 1 && Math.abs(points.at(-1)![0] - Date.now()) < 3600000
+                ? "现在"
+                : label(points[Math.round((points.length - 1) * p)][0])}
+            </small>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -309,7 +373,7 @@ export function Dashboard({
   const display = (n: number, i: number, exact = false) =>
     classic || (exact && i !== 0)
       ? format(n, i, exact)
-      : panelNumber(n, i, cny, chinese);
+      : panelNumber(n, i, cny, chinese).replace("￥", "¥");
   const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
     .toISOString()
     .slice(0, 10);
@@ -333,6 +397,7 @@ export function Dashboard({
       filters: Filters;
       dates: string[];
       data: Data;
+      now: number;
       span: ReturnType<typeof range>;
     }>(),
     [error, fail] = useState("");
@@ -341,9 +406,9 @@ export function Dashboard({
   const requested = useMemo(() => {
     const now = Date.now();
     try {
-      return { period, span: range(period, dates, now) };
+      return { period, now, span: range(period, dates, now) };
     } catch (invalid) {
-      return { period, span: range("24H", [], now), invalid };
+      return { period, now, span: range("24H", [], now), invalid };
     }
   }, [period, dates, tick, filters, scope]);
   const same = saved?.fingerprint === fingerprint;
@@ -352,10 +417,7 @@ export function Dashboard({
     !same &&
     saved.scope === scope &&
     !error &&
-    ((skin && !native) ||
-      (!classic &&
-        (saved.period !== period || saved.dates !== dates) &&
-        JSON.stringify(saved.filters) === JSON.stringify(filters)));
+    ((skin && !native) || !classic);
   const report = same || retaining ? saved : undefined;
   useEffect(() => {
     let alive = true;
@@ -375,7 +437,16 @@ export function Dashboard({
                 prev.fingerprint === fingerprint
               )
                 data.activity = prev.data.activity;
-              return { data, scope, span, fingerprint, period, dates, filters };
+              return {
+                data,
+                scope,
+                span,
+                now: requested.now,
+                fingerprint,
+                period,
+                dates,
+                filters,
+              };
             });
         })
         .catch((e) => {
@@ -393,7 +464,9 @@ export function Dashboard({
     };
   }, [scope, period, dates, tick, filters]);
   const data = saved?.data;
+
   const stats = report && summarize(report.data, report.filters, report.span);
+  const empty = !stats?.groups.get("source")?.size;
   const allStats = report && summarize(report.data, {}, report.span);
   const title =
     allStats && same && !error
@@ -618,61 +691,63 @@ export function Dashboard({
           inert={!!retaining}
           aria-busy={!!retaining}
         >
-          <div className="metrics">
-            {metrics.map((m, i) => (
-              <button
-                key={m}
-                aria-pressed={metric === i}
-                title={classic ? format(stats.totals[i], i, true) : undefined}
-                onClick={() => {
-                  if (classic) setExact(metric === i && !exact);
-                  else {
-                    if (metric === i && i === 0) yuan(!cny);
-                    if (metric === i && i === 1) wan(!chinese);
-                    if (!preview)
-                      localStorage.setItem(
-                        "recentUsageMetric",
-                        JSON.stringify(m),
-                      );
-                  }
-                  select(i);
-                  if (i < 2) cost(i === 0);
-                }}
-              >
-                {m}
-                <strong className={metric === i && exact ? "precise" : ""}>
-                  {metric === i && exact ? (
-                    format(stats.totals[i], i, true)
-                  ) : (
-                    <Figure value={display(stats.totals[i], i)} />
-                  )}
-                </strong>
-                {!classic && i === metric && i !== 3 && (
-                  <span className="figure-hint">
-                    {i === 0
-                      ? display(stats.totals[i], i)
-                      : format(stats.totals[i], i, true)}{" "}
-                    <span>
-                      {i === 0
-                        ? cny
-                          ? "点一下换成美元"
-                          : "点一下换成人民币"
-                        : i === 1
-                          ? chinese
-                            ? "点一下换成 M、B"
-                            : "点一下换成万、亿"
-                          : ""}
-                    </span>
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
+          {classic ? (
+            <div className="metrics">
+              {metrics.map((m, i) => (
+                <button
+                  key={m}
+                  aria-pressed={metric === i}
+                  title={format(stats.totals[i], i, true)}
+                  onClick={() => {
+                    setExact(metric === i && !exact);
+                    select(i);
+                    if (i < 2) cost(i === 0);
+                  }}
+                >
+                  {m}
+                  <strong className={metric === i && exact ? "precise" : ""}>
+                    {metric === i && exact ? (
+                      format(stats.totals[i], i, true)
+                    ) : (
+                      <Figure value={display(stats.totals[i], i)} />
+                    )}
+                  </strong>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <RecentFigures
+              key={scope}
+              selection={report!.fingerprint}
+              totals={stats.totals}
+              empty={empty}
+              metric={metric}
+              cny={cny}
+              chinese={chinese}
+              choose={(i) => {
+                if (i === metric && i === 0) yuan(!cny);
+                if (i === metric && i === 1) wan(!chinese);
+                if (!preview)
+                  localStorage.setItem(
+                    "recentUsageMetric",
+                    JSON.stringify(metrics[i]),
+                  );
+                select(i);
+                if (i < 2) cost(i === 0);
+              }}
+            />
+          )}
           {filters.model && <small>活跃时长和 AI 工时不按模型过滤</small>}
           {metric === 3 && !data.activity ? (
             <p>未能读取活跃时长</p>
+          ) : !classic &&
+            (metric === 3 ? data.activity?.activeSeconds === 0 : empty) ? (
+            <div className="chart-empty">暂无数据</div>
           ) : (
             <Chart
+              now={report!.now}
+              cny={cny}
+              chinese={chinese}
               key={metric}
               span={report!.span}
               rolling={report!.period === "24H"}
@@ -686,11 +761,26 @@ export function Dashboard({
           )}
           <details>
             <summary>详情</summary>
-            {data.activity && (
-              <p>
-                AI 工时 {format(data.activity.workSeconds, 3, true)}　平均并行{" "}
-                {data.activity.parallel?.toFixed(1) ?? "—"}
-              </p>
+            {!classic ? (
+              <div className="work-summary">
+                <span>AI 工时</span>
+                <b>
+                  {data.activity ? duration(data.activity.workSeconds) : "—"}
+                </b>
+                {data.activity?.parallel != null && (
+                  <>
+                    <span>平均并行</span>
+                    <b>{data.activity.parallel.toFixed(1)}</b>
+                  </>
+                )}
+              </div>
+            ) : (
+              data.activity && (
+                <p>
+                  AI 工时 {format(data.activity.workSeconds, 3, true)}　平均并行{" "}
+                  {data.activity.parallel?.toFixed(1) ?? "—"}
+                </p>
+              )
             )}
             <nav>
               <button aria-pressed={!byCost} onClick={() => cost(false)}>
@@ -750,8 +840,27 @@ export function Dashboard({
             </div>
           </details>
         </div>
-      ) : (
+      ) : classic ? (
         !error && <p>读取用量中…</p>
+      ) : (
+        <div className="pending-usage" aria-busy={!error}>
+          <div>
+            {metrics.map((m) => (
+              <div key={m}>
+                {m}
+                {error ? <strong>—</strong> : <span />}
+              </div>
+            ))}
+          </div>
+          <div role="status">
+            {!error && (
+              <>
+                <span className="quota-spin" />
+                加载中
+              </>
+            )}
+          </div>
+        </div>
       )}
     </section>
   );

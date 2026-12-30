@@ -256,8 +256,54 @@ try {
             assert.equal(await p.locator(".chip").count(), 1);
             assert.equal(await p.locator("#card-codex.chosen").count(), 0);
             const values = p.locator(".metrics button");
+            const checkFigures = async () => {
+              await p.waitForFunction(
+                () =>
+                  document.querySelectorAll(".modern-figures [data-old]")
+                    .length === 0,
+              );
+              const dimensions = await p
+                .locator(".modern-figures strong")
+                .evaluateAll((nodes) =>
+                  nodes.map((el) => {
+                    const box = el.parentElement.getBoundingClientRect(),
+                      n = el.getBoundingClientRect();
+                    return {
+                      fits:
+                        n.left >= box.left - 1 &&
+                        n.top >= box.top - 1 &&
+                        n.right <= box.right + 1 &&
+                        n.bottom <= box.bottom + 1,
+                      size: getComputedStyle(el).fontSize,
+                    };
+                  }),
+                );
+              assert.equal(dimensions.length, 4);
+              assert.ok(
+                dimensions.every(
+                  (d) => d.fits && d.size === dimensions[0].size,
+                ),
+                JSON.stringify(dimensions),
+              );
+              return parseInt(dimensions[0].size);
+            };
+            assert.equal(await checkFigures(), 30);
+            assert.equal(
+              await values.nth(0).locator("strong").textContent(),
+              "$46.3",
+            );
+            await values.nth(3).hover();
+            assert.equal(
+              await values.nth(3).locator(".figure-hint").innerText(),
+              "3h 42m",
+            );
+            await values.nth(0).hover();
+            assert.match(
+              await values.nth(0).locator(".figure-hint").innerText(),
+              /46\.2800/,
+            );
             await values.nth(0).click();
-            assert.match(await values.nth(0).innerText(), /￥/);
+            assert.match(await values.nth(0).innerText(), /¥/);
             await values.nth(1).click();
             await values.nth(1).click();
             assert.match(await values.nth(1).innerText(), /万|亿/);
@@ -290,14 +336,48 @@ try {
                 if (args?.action !== "usage") return invoke(cmd, args);
                 api.invoke = invoke;
                 return new Promise((resolve) => {
-                  window.finishUsage = () => resolve(invoke(cmd, args));
+                  window.finishUsage = async () => {
+                    const data = await invoke(cmd, args);
+                    data.buckets[0].estimatedCost = 12345;
+                    resolve(data);
+                  };
                 });
               };
             });
             await p.getByRole("button", { name: "7D", exact: true }).click();
             await p.waitForSelector(".usage-figures[inert] .metrics");
-            await p.evaluate(() => window.finishUsage());
+            const reduced = colorScheme === "dark";
+            await p.emulateMedia({
+              reducedMotion: reduced ? "reduce" : "no-preference",
+            });
+            await p.evaluate(() => {
+              window.rolled = false;
+              const listener = new MutationObserver(() => {
+                if (document.querySelector(".modern-figures b[data-old]"))
+                  window.rolled = true;
+              });
+              listener.observe(document.querySelector(".modern-figures"), {
+                attributes: true,
+                subtree: true,
+                attributeFilter: ["data-old"],
+              });
+              window.rollListener = listener;
+              return window.finishUsage();
+            });
             await p.waitForSelector(".usage-figures:not([inert]) .metrics");
+            assert.ok((await checkFigures()) < 30);
+            assert.equal(
+              await p.evaluate(() => {
+                window.rollListener.disconnect();
+                return window.rolled;
+              }),
+              !reduced,
+            );
+            await p.emulateMedia({ reducedMotion: "no-preference" });
+            assert.equal(
+              await p.locator(".chart-axis small").last().innerText(),
+              "今天",
+            );
             await p.getByRole("button", { name: "24H", exact: true }).click();
             await p.waitForSelector(".usage-figures:not([inert]) .metrics");
           }

@@ -894,7 +894,9 @@ footer button + button {
   padding: 0 14px 5px;
   display: flex;
   flex-direction: column;
-  font: 13px system-ui, sans-serif;
+  font:
+    13px system-ui,
+    sans-serif;
 }
 .skin-issues > .row {
   justify-content: space-between;
@@ -927,4 +929,189 @@ footer button + button {
   margin-top: 3px;
   font: 12px/1.4 system-ui;
   color: var(--sub);
+}
+@font-face {
+  font-family: Jet;
+  src: url("/fonts/JetBrainsMono-Medium.ttf");
+  font-weight: 500;
+}
+.modern-figures {
+  --number-weight: 400;
+  --unit-weight: 500;
+  --quiet: 0.56;
+  --bright: 0.8;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+:root[data-theme="dark"] .modern-figures {
+  --number-weight: 300;
+  --unit-weight: 400;
+  --quiet: 0.45;
+  --bright: 0.72;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .modern-figures {
+    --number-weight: 300;
+    --unit-weight: 400;
+    --quiet: 0.45;
+    --bright: 0.72;
+  }
+}
+.panel:not(.classic) .modern-figures {
+  height: 54px;
+  padding-bottom: 8px;
+}
+.modern-figures button:nth-child(n) {
+  min-width: 0;
+  position: relative;
+  padding: 0;
+  border: 0;
+  color: var(--ink);
+}
+.panel:not(.classic) .modern-figures button:not(:last-child) {
+  margin-right: 16px;
+}
+.modern-figures .metric-name {
+  display: block;
+  font:
+    400 11px/14px Schibsted,
+    system-ui;
+  opacity: var(--quiet);
+}
+.modern-figures button:is(:hover, [aria-pressed="true"]) .metric-name {
+  opacity: var(--bright);
+}
+.panel:not(.classic) .modern-figures button[aria-pressed="true"]:after {
+  bottom: -9px;
+  height: 1.5px;
+}
+.metric-value {
+  display: flex;
+  height: 32px;
+  align-items: flex-end;
+  overflow: clip;
+}
+.modern-figures strong {
+  transform-origin: left;
+  flex: none;
+  font:
+    var(--number-weight) var(--figure-size, 30px)/1 Jet,
+    monospace;
+  letter-spacing: -0.06em;
+}
+.modern-figures strong.muted {
+  opacity: 0.3;
+}
+.modern-figures strong b {
+  display: inline-block;
+  position: relative;
+  font-weight: inherit;
+}
+.modern-figures strong b[data-old]::before {
+  content: attr(data-old);
+  position: absolute;
+  top: var(--old-top);
+}
+.modern-figures strong em {
+  font-style: normal;
+  letter-spacing: 0;
+  margin-inline: -0.1em;
+}
+.modern-figures strong span {
+  font-size: var(--unit-size, 18px);
+  font-weight: var(--unit-weight);
+  letter-spacing: 0;
+}
+.modern-figures .symbol {
+  margin-right: 2.5px;
+}
+.modern-figures .suffix {
+  margin-left: 0.075em;
+}
+.modern-figures .figure-hint {
+  top: 58px;
+  bottom: auto;
+}
+.modern-figures button:nth-last-child(-n + 2) .figure-hint {
+  left: auto;
+  right: 0;
+}
+.modern-figures .figure-hint span {
+  display: block;
+}
+.chart-axis {
+  display: flex;
+  justify-content: space-between;
+  position: relative;
+  margin-top: -4px;
+  color: var(--sub);
+}
+.chart-axis small[style] {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.chart > .chart-peak {
+  width: max-content;
+  right: auto;
+  transform: translateX(-50%);
+  color: var(--sub);
+}
+.chart-empty {
+  height: 148px;
+  display: grid;
+  place-items: center;
+  color: var(--sub);
+}
+.usage-figures[inert] :is(.chart-peak, .chart-axis small[style]) {
+  visibility: hidden;
+}
+.pending-usage > div:first-child {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: 14px 0 5px;
+  height: 54px;
+  border-bottom: 1px solid var(--line);
+  color: var(--sub);
+  font:
+    11px/14px Schibsted,
+    system-ui;
+}
+.pending-usage span:not(.quota-spin),
+.pending-usage strong {
+  display: block;
+  margin-top: 10px;
+  width: 56px;
+  height: 18px;
+  font: 20px Jet;
+}
+.pending-usage span:not(.quota-spin) {
+  border-radius: 4px;
+  background: var(--line);
+}
+.pending-usage [role="status"] {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  height: 128px;
+  margin-bottom: 20px;
+  font-size: 11px;
+  color: var(--sub);
+  border-bottom: 1px solid var(--line);
+}
+.work-summary {
+  display: flex;
+  align-items: center;
+  height: 20px;
+  margin: 10px 0;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--sub);
+}
+.work-summary b {
+  font: 500 13px Jet;
+  color: var(--ink);
+  margin-left: auto;
+}
+.work-summary b + span {
+  margin-left: 16px;
 }
