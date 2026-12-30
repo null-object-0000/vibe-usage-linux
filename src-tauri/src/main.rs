@@ -37,7 +37,18 @@ async fn desktop(
                     .map_err(|e| e.to_string())?
                     .map_err(|e| e.to_string())??;
             }
-            return Ok(serde_json::json!(skin_file::read()?));
+            return Ok(serde_json::json!(skin_file::read(false)?));
+        }
+        "followSkin" if window.label() == "settings" => {
+            use tauri::Emitter;
+            let follow = payload == true;
+            skin_file::activate(follow);
+            app.emit_to("main", "skin-watch", follow)
+                .map_err(|e| e.to_string())?;
+            return Ok(true.into());
+        }
+        "activeSkin" if window.label() == "main" => {
+            return Ok(serde_json::json!(skin_file::read(true)?))
         }
         "settings" => {
             open_settings(&app, payload.as_u64().filter(|x| *x < 7).unwrap_or(0))?;
@@ -190,6 +201,7 @@ fn main() {
                     }
                     "native" => {
                         use tauri::Emitter;
+                        skin_file::activate(false);
                         let _ = app.emit("native", ());
                         show(app);
                     }

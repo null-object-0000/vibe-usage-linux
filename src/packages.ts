@@ -1,24 +1,68 @@
 import { unzipSync, strFromU8 } from "fflate";
-const limit = 2 * 1024 * 1024;
+
+export const archiveLimit = 20 * 1024 * 1024;
+export const packageLimit = 5 * 1024 * 1024;
+const mime: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  svg: "image/svg+xml",
+  gif: "image/gif",
+  webp: "image/webp",
+  ttf: "font/ttf",
+  otf: "font/otf",
+  woff2: "font/woff2",
+  woff: "font/woff",
+};
+function validate() {
+  const paths = new Set<string>();
+  let total = 0;
+  return (name: string, size: number) => {
+    const key = name.normalize("NFC").toLowerCase();
+    if (
+      paths.has(key) ||
+      paths.size >= 2000 ||
+      !name ||
+      /^(?:\/|[A-Za-z]:)|[\\\x00]|(^|\/)\.\.?(\/|$)|\/\//.test(name) ||
+      name
+        .split("/")
+        .some((part) =>
+          ["__proto__", "constructor", "prototype"].includes(part),
+        ) ||
+      !Number.isSafeInteger(size) ||
+      size < 0 ||
+      (total += size) > packageLimit
+    )
+      throw Error("皮肤包路径、数量或大小不符合要求");
+    paths.add(key);
+  };
+}
 export function unpack(bytes: Uint8Array) {
-  if (bytes.length > limit) throw Error("压缩包超过 2 MiB");
-  let total = 0,
-    count = 0;
-  const files = unzipSync(bytes, {
-    filter: (f) => {
-      if (
-        ++count > 128 ||
-        !f.name ||
-        /^(?:\/|[A-Za-z]:)|[\\\x00]|(^|\/)\.\.(\/|$)/.test(f.name) ||
-        (total += f.originalSize) > limit
-      )
-        throw Error("皮肤包路径或大小不符合要求");
-      return !f.name.endsWith("/");
-    },
-  });
-  const manifest = Object.keys(files).find((k) =>
-    /^(?:[^/]+\/)?manifest\.json$/.test(k),
+  if (bytes.length > archiveLimit) throw Error("压缩包超过 20 MiB");
+  const check = validate();
+  return assemble(
+    unzipSync(bytes, {
+      filter: (f) => {
+        check(f.name, f.originalSize);
+        return !f.name.endsWith("/");
+      },
+    }),
   );
+}
+export async function folder(files: File[]) {
+  const check = validate(),
+    sources: Record<string, Uint8Array> = Object.create(null);
+  for (const file of files) {
+    const path = file.webkitRelativePath.split("/").slice(1).join("/");
+    if (path.split("/").some((x) => x.startsWith("."))) continue;
+    check(path, file.size);
+    sources[path] = new Uint8Array(await file.arrayBuffer());
+  }
+  return assemble(sources);
+}
+function assemble(files: Record<string, Uint8Array>) {
+  const names = Object.keys(files);
+  const manifest = names.find((k) => /^(?:[^/]+\/)?manifest\.json$/.test(k));
   const root = manifest?.slice(0, -13) ?? "";
   const meta = manifest ? JSON.parse(strFromU8(files[manifest])) : {};
   if (meta.interfaceVersion !== undefined && meta.interfaceVersion !== 1)
@@ -26,44 +70,62 @@ export function unpack(bytes: Uint8Array) {
   const entry = root + (meta.entry ?? "index.html");
   if (!Object.hasOwn(files, entry) || !entry.endsWith(".html"))
     throw Error("未找到皮肤入口");
-  const asset = (path: string) => {
-    const key = root + path.replace(/^\.\//, "");
+  function resolve(path: string, from: string) {
+    const parts = from.slice(root.length).split("/").slice(0, -1);
+    for (const chunk of path.split(/[?#]/)[0].split("/")) {
+      if (chunk === "..") {
+        if (!parts.length) throw Error("资源超出皮肤目录");
+        parts.pop();
+      } else if (chunk && chunk !== ".") parts.push(chunk);
+    }
+    const key = root + parts.join("/");
     if (!Object.hasOwn(files, key)) throw Error("缺少资源 " + path);
-    return files[key];
-  };
-  const html = strFromU8(files[entry])
+    return key;
+  }
+  let budget = packageLimit * 2;
+  function consume(n: number) {
+    if ((budget -= n) < 0) throw Error("皮肤引用的资源过多");
+  }
+  function data(path: string, from: string) {
+    const bytes = files[resolve(path, from)];
+    const type = mime[path.split(".").pop()!.toLowerCase()];
+    if (!type) throw Error("资源格式不支持");
+    consume(bytes.length * 1.35);
+    let raw = "";
+    for (let i = 0; i < bytes.length; i += 8192)
+      raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    return "data:" + type + ";base64," + btoa(raw);
+  }
+  function inline(text: string, from: string) {
+    return text.replace(
+      /(url\(\s*["']?|<img\b[^>]*?\bsrc=["'])([^"'():<>]+\.(?:png|jpe?g|gif|svg|webp|ttf|otf|woff2?))(?=["')])/gi,
+      (_, prefix, path) => prefix + data(path, from),
+    );
+  }
+  function code(path: string) {
+    consume(files[path].length);
+    return strFromU8(files[path]);
+  }
+  const html = inline(code(entry), entry)
     .replace(
-      /<script\s+src=["']([^"']+)["']\s*><\/script>/gi,
-      (_, src) => "<script>" + strFromU8(asset(src)) + "</script>",
+      /<link\b(?=[^>]*\brel=["']stylesheet["'])[^>]*\bhref=["']([^"']+)["'][^>]*>/gi,
+      (_, src) => {
+        const css = resolve(src, entry);
+        return "<style>" + inline(code(css), css) + "</style>";
+      },
     )
     .replace(
-      /<link\s+rel=["']stylesheet["']\s+href=["']([^"']+)["']\s*\/?>/gi,
-      (_, src) => "<style>" + strFromU8(asset(src)) + "</style>",
+      /<script\b([^>]*)\bsrc=["']([^"']+)["']([^>]*)>\s*<\/script>/gi,
+      (_, before, src, after) => {
+        const attrs = (before + after).trim();
+        return (
+          "<script" +
+          (attrs ? " " + attrs : "") +
+          ">" +
+          code(resolve(src, entry)).replace(/<\/script/gi, "<\\/script") +
+          "</script>"
+        );
+      },
     );
-  const mime: Record<string, string> = {
-    png: "image/png",
-    jpg: "image/jpeg",
-    jpeg: "image/jpeg",
-    svg: "image/svg+xml",
-    webp: "image/webp",
-    ttf: "font/ttf",
-    woff2: "font/woff2",
-    woff: "font/woff",
-  };
-  let size = html.length;
-  const result = html.replace(
-    /(url\(\s*["']?|<img\s+src=["'])([\w./-]+\.(png|jpe?g|svg|webp|ttf|woff2?))(?=["')])/gi,
-    (_, prefix, path, ext) => {
-      const data = asset(path);
-      if ((size += data.length * 1.35) > limit) throw Error("皮肤资源过大");
-      let binary = "";
-      for (let i = 0; i < data.length; i += 8192)
-        binary += String.fromCharCode(...data.subarray(i, i + 8192));
-      return (
-        prefix + "data:" + mime[ext.toLowerCase()] + ";base64," + btoa(binary)
-      );
-    },
-  );
-  if (result.length > limit) throw Error("皮肤超过 2 MiB");
-  return { html: result, name: typeof meta.name === "string" ? meta.name : "" };
+  return { html, name: typeof meta.name === "string" ? meta.name : "" };
 }

@@ -23,8 +23,16 @@ pub fn choose(window: &tauri::WebviewWindow) -> Result<(), String> {
     *WATCH.lock().unwrap() = path.map(|p| (p, SystemTime::UNIX_EPOCH));
     Ok(())
 }
-pub fn read() -> Result<Option<String>, String> {
-    let mut guard = WATCH.lock().unwrap();
+static ACTIVE: Mutex<Option<(PathBuf, SystemTime)>> = Mutex::new(None);
+pub fn activate(on: bool) {
+    *ACTIVE.lock().unwrap() = if on {
+        WATCH.lock().unwrap().clone()
+    } else {
+        None
+    };
+}
+pub fn read(active: bool) -> Result<Option<String>, String> {
+    let mut guard = if active { ACTIVE.lock() } else { WATCH.lock() }.unwrap();
     let Some((path, last)) = guard.as_mut() else {
         return Ok(None);
     };

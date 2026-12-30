@@ -1,3 +1,4 @@
+import { alertFor } from "./pace";
 import { useEffect, useRef, useState } from "react";
 import { names, type Quota } from "./api";
 import {
@@ -128,30 +129,35 @@ function snapshot({
       }),
     },
     quota: quotas.map((q) => {
-      const all = q.meters.map((m) => {
-        const reset = Date.parse(m.resetsAt ?? "");
-        const seconds =
-          m.windowSeconds ??
-          (
-            { "5h": 18000, "7d": 604800, "1d": 86400 } as Record<string, number>
-          )[m.label] ??
-          null;
-        const expired =
-          reset <= now ||
-          now - Date.parse(q.dataAsOf ?? q.fetchedAt) > 86400000;
-        return {
-          id: m.id ?? m.label,
-          label: m.label,
-          utilization: expired ? null : m.utilization,
-          resetsAt: m.resetsAt ?? null,
-          windowSeconds: seconds,
-          expectedUtilization:
-            !expired && seconds && Number.isFinite(reset)
-              ? Math.min(100, Math.max(0, 100 - (reset - now) / seconds / 10))
-              : null,
-          breakdown: m.breakdown ?? [],
-        };
-      });
+      const all = q.meters
+        .filter((m) => m.id !== "on-demand")
+        .map((m) => {
+          const reset = Date.parse(m.resetsAt ?? "");
+          const seconds =
+            m.windowSeconds ??
+            (
+              { "5h": 18000, "7d": 604800, "1d": 86400 } as Record<
+                string,
+                number
+              >
+            )[m.label] ??
+            null;
+          const expired =
+            reset <= now ||
+            now - Date.parse(q.dataAsOf ?? q.fetchedAt) > 86400000;
+          return {
+            id: m.id ?? m.label,
+            label: m.label,
+            utilization: expired ? null : m.utilization,
+            resetsAt: m.resetsAt ?? null,
+            windowSeconds: seconds,
+            expectedUtilization:
+              !expired && seconds && Number.isFinite(reset)
+                ? Math.min(100, Math.max(0, 100 - (reset - now) / seconds / 10))
+                : null,
+            breakdown: m.breakdown ?? [],
+          };
+        });
       const peak = all
         .filter((m) => m.utilization !== null)
         .sort((a, b) => Number(b.utilization) - Number(a.utilization))[0];
@@ -160,7 +166,7 @@ function snapshot({
         name: names[q.id],
         plan: q.planLabel ?? null,
         read: {
-          reason: q.pauseReason ?? null,
+          reason: q.pauseReason ?? q.failureReason ?? q.emptyReason ?? null,
           refreshing: false,
           source:
             q.source === "local"
@@ -173,15 +179,7 @@ function snapshot({
           dataAsOf: q.dataAsOf ?? q.fetchedAt,
         },
         tightestMeterId: peak?.id ?? null,
-        alert: {
-          tone:
-            Number(peak?.utilization) >= 95
-              ? "red"
-              : Number(peak?.utilization) >= 80
-                ? "amber"
-                : "neutral",
-          comment: null,
-        },
+        alert: (({ tone, comment }) => ({ tone, comment }))(alertFor(q, now)),
         meters: all.filter(
           (m) => q.id !== "claude" || ["5h", "7d"].includes(m.label),
         ),
@@ -189,7 +187,17 @@ function snapshot({
           q.id === "claude"
             ? all.filter((m) => !["5h", "7d"].includes(m.label))
             : [],
-        extraUsage: q.extraUsage ?? null,
+        extraUsage:
+          q.extraUsage ??
+          (q.meters.some((m) => m.id === "on-demand")
+            ? {
+                enabled: true,
+                spend: null,
+                limit: null,
+                utilization: q.meters.find((m) => m.id === "on-demand")
+                  ?.utilization,
+              }
+            : null),
       };
     }),
   };

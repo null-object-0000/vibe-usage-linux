@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { unpack } from "./packages";
+import { unpack, archiveLimit, folder } from "./packages";
 import { call } from "./api";
 type Item = { name: string; html: string };
 function library(
@@ -30,16 +30,19 @@ function library(
 }
 export function Library({
   draft,
+  watch,
+  follow,
   edit,
   fail,
 }: {
   draft: string;
+  watch: boolean;
+  follow: (v: boolean) => void;
   edit: (s: string) => void;
   fail: (s: string) => void;
 }) {
   const [items, list] = useState<Item[]>([]),
-    [name, label] = useState("我的皮肤"),
-    [watch, follow] = useState(false);
+    [name, label] = useState("我的皮肤");
   useEffect(() => {
     library("readonly")
       .then(list)
@@ -124,8 +127,8 @@ export function Library({
           e.target.value = "";
           try {
             const zip = /\.zip$/i.test(file.name);
-            if (file.size > (zip ? 2097152 : 262144))
-              throw Error("HTML 限 256 KiB，ZIP 限 2 MiB");
+            if (file.size > (zip ? archiveLimit : 262144))
+              throw Error("HTML 限 256 KiB，ZIP 限 20 MiB");
             const item = zip
               ? unpack(new Uint8Array(await file.arrayBuffer()))
               : { html: await file.text(), name: file.name };
@@ -135,6 +138,28 @@ export function Library({
           }
         }}
       />
+      <label className="folder">
+        导入皮肤目录
+        <input
+          type="file"
+          multiple
+          {...{ webkitdirectory: "" }}
+          onChange={async (e) => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = "";
+            if (!files.length) return;
+            try {
+              const item = await folder(files);
+              load({
+                ...item,
+                name: item.name || files[0].webkitRelativePath.split("/")[0],
+              });
+            } catch (e) {
+              fail(String(e));
+            }
+          }}
+        />
+      </label>
       <button
         onClick={async () => {
           try {

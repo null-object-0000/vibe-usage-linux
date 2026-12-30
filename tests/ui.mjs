@@ -175,6 +175,32 @@ try {
           ]) {
             await p.getByRole("button", { name: title, exact: true }).click();
             assert.equal(await p.locator("section:visible h2").count(), 1);
+            if (title === "外观" && !classic) {
+              await p
+                .getByRole("button", { name: "极简", exact: true })
+                .click();
+              await p
+                .getByRole("button", { name: "应用皮肤", exact: true })
+                .click();
+              await p.waitForFunction(
+                () => !!localStorage.getItem("skinRevision"),
+              );
+              await p.reload();
+              await p
+                .getByRole("button", { name: "外观", exact: true })
+                .click();
+              await p.waitForFunction(() =>
+                document
+                  .querySelector("textarea")
+                  ?.value.includes("renderCost"),
+              );
+              await p
+                .getByRole("button", { name: "恢复原生面板", exact: true })
+                .click();
+              await p.waitForFunction(
+                () => document.querySelector("textarea")?.value === "",
+              );
+            }
           }
         }
         assert.deepEqual(errors, []);

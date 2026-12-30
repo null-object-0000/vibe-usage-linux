@@ -20,7 +20,7 @@ it("resolves resources in a packaged skin without writing to disk", () => {
 it("rejects traversal, oversized contents and unsupported interfaces", () => {
   const cases: Record<string, Uint8Array>[] = [
     { "../a": strToU8("x") },
-    { huge: new Uint8Array(2097153) },
+    { huge: new Uint8Array(5242881) },
     { "manifest.json": strToU8('{"interfaceVersion":2}') },
   ];
   for (const files of cases) {
@@ -28,4 +28,24 @@ it("rejects traversal, oversized contents and unsupported interfaces", () => {
       unpack(zipSync(Object.assign({ "index.html": strToU8("test") }, files))),
     ).toThrow();
   }
+});
+it("applies the upstream entry count and resolves stylesheet-relative assets", () => {
+  const pkg = zipSync({
+    "index.html": strToU8('<link href="styles/main.css" rel="stylesheet">'),
+    "styles/main.css": strToU8("body{background:url(../image.gif)}"),
+    "image.gif": new Uint8Array([0, 1]),
+  });
+  expect(unpack(pkg).html).toContain("data:image/gif;base64,AAE=");
+  expect(() =>
+    unpack(
+      zipSync(
+        Object.fromEntries(
+          Array.from({ length: 2001 }, (_, i) => [
+            i + ".html",
+            new Uint8Array(),
+          ]),
+        ),
+      ),
+    ),
+  ).toThrow(/数量/);
 });

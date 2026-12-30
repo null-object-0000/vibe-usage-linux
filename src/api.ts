@@ -23,6 +23,9 @@ export type Quota = {
   source: string;
   message?: string;
   pauseReason?: string;
+  emptyReason?: string;
+  failureReason?: string;
+  httpStatus?: number;
   meters: {
     id?: string;
     windowSeconds?: number;

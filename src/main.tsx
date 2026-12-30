@@ -1,3 +1,5 @@
+import { applySkin, loadSkin } from "./activeSkin";
+import { alertFor, pace, remainder, quotaMessage } from "./pace";
 import { Sources } from "./Sources";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { createRoot } from "react-dom/client";
@@ -60,12 +62,14 @@ function Meter({
   id,
   q,
   choose,
+  repair,
   used,
 }: {
   id: string;
   active: boolean;
   q?: Quota;
   choose: () => void;
+  repair: () => void;
   used: boolean;
 }) {
   const [, clock] = useState(0);
@@ -76,25 +80,28 @@ function Meter({
   const at = q?.dataAsOf || q?.fetchedAt;
   const stale = at && Date.now() - Date.parse(at) > 86400000;
   const [expanded, set] = useState(false);
-  const high = q?.meters.some(
-    (m) =>
-      m.utilization >= 80 &&
-      (!m.resetsAt || Date.parse(m.resetsAt) > Date.now()),
-  );
+  const alert = alertFor(q);
+  const high = alert.tone !== "neutral";
+  const [above, flip] = useState(false);
   const badge = q?.pauseReason
     ? "暂停读取"
     : stale
       ? "数据已过期"
       : high
-        ? "额度即将用完"
+        ? alert.tone === "red"
+          ? "快用完"
+          : "偏快"
         : q?.source === "local"
           ? "本地快照"
           : "";
-  const info = q?.pauseReason
-    ? "网络条件不满足，已暂停"
-    : q?.message || "暂无可用记录";
+  const info = quotaMessage(q);
+  const primary = q?.meters.filter((m) => m.id !== "on-demand");
   return (
     <div
+      onMouseEnter={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        flip(rect.bottom > innerHeight / 2);
+      }}
       onMouseLeave={() => set(false)}
       id={"card-" + id}
       className={"provider" + (active ? " chosen" : "")}
@@ -104,7 +111,10 @@ function Meter({
           <Logo id={id} />
           {names[id]}
           {badge && (
-            <small className={"badge" + (!high ? " muted" : "")} title={badge}>
+            <small
+              className={"badge " + (high ? alert.tone : "muted")}
+              title={badge}
+            >
               {q?.pauseReason ? "Ⅱ" : high ? "!" : "◷"}
             </small>
           )}
@@ -115,25 +125,13 @@ function Meter({
           aria-pressed={active}
           title={at ? "读取时间 " + stamp(at) : info}
         >
-          {q?.meters.length ? (
-            q.meters.slice(0, 2).map((m, i) => {
+          {primary?.length ? (
+            primary.slice(0, 2).map((m, i) => {
               const expired =
                 stale || (!!m.resetsAt && Date.parse(m.resetsAt) <= Date.now());
-              const seconds =
-                m.windowSeconds ||
-                (
-                  { "5h": 18000, "7d": 604800, "1d": 86400 } as Record<
-                    string,
-                    number
-                  >
-                )[m.label];
-              const remaining =
-                seconds && m.resetsAt
-                  ? (Date.parse(m.resetsAt) - Date.now()) / seconds / 10
-                  : NaN;
-              const expected = Number.isFinite(remaining)
-                ? Math.min(100, Math.max(0, used ? 100 - remaining : remaining))
-                : undefined;
+              const target = pace(m).expected;
+              const expected =
+                target === undefined ? undefined : used ? target : 100 - target;
               const left = Math.min(
                 100,
                 Math.max(0, used ? m.utilization : 100 - m.utilization),
@@ -141,7 +139,7 @@ function Meter({
               return (
                 <span className="meter" key={i}>
                   <span className="row">
-                    <small>{m.label}</small>
+                    <small>{m.label === "Month" ? "mo" : m.label}</small>
                     {expired ? "已过期" : Math.round(left) + "%"}
                   </span>
                   <span className="bar">
@@ -165,17 +163,32 @@ function Meter({
       >
         ›
       </button>
-      <div className={"tooltip" + (expanded ? " pinned" : "")}>
+      <div
+        className={
+          "tooltip" + (expanded ? " pinned" : "") + (above ? " above" : "")
+        }
+      >
         <p>
           {q?.planLabel} {at && stamp(at)}{" "}
           {q?.source === "local" ? "本地快照" : ""}{" "}
           {q?.meters.map((m, i) => (
-            <span className="row" key={i}>
-              {m.label}{" "}
-              {(m.resetsAt && Date.parse(m.resetsAt) <= Date.now()) || stale
-                ? "已过期"
-                : Math.round(used ? m.utilization : 100 - m.utilization) + "%"}
-              <span>{m.resetsAt && stamp(m.resetsAt) + " 重置"}</span>
+            <span key={i}>
+              <span className="row">
+                {m.label === "Month" ? "mo" : m.label}{" "}
+                {(m.resetsAt && Date.parse(m.resetsAt) <= Date.now()) || stale
+                  ? "已过期"
+                  : Math.round(used ? m.utilization : 100 - m.utilization) +
+                    "%"}
+                <span>{m.resetsAt && stamp(m.resetsAt) + " 重置"}</span>
+              </span>
+              {!stale && pace(m).comment && <small>{pace(m).comment}</small>}
+              {!stale &&
+                m.breakdown?.map((part) => (
+                  <small key={part.label} className="row">
+                    {part.label}
+                    <span>已用 {Math.round(part.utilization)}%</span>
+                  </small>
+                ))}
             </span>
           ))}
           {q?.extraUsage?.enabled && (
@@ -189,8 +202,15 @@ function Meter({
               </span>
             </span>
           )}
-          {high && !stale && <span className="row">额度即将用完</span>}
+          {alert.comment && (
+            <span className={"row " + alert.tone}>{alert.comment}</span>
+          )}
           {q?.meters.length ? q.message : info}
+          {!q?.pauseReason && q && (!q.meters.length || stale) && (
+            <button onClick={repair}>
+              {id === "cursor" || id === "zcode" ? "前往订阅设置" : "重新读取"}
+            </button>
+          )}
         </p>
       </div>
     </div>
@@ -242,6 +262,67 @@ function App() {
     [classic, style] = useState(() => preference("classic", false));
   const [skin, setSkin] = useState(() => preference("skin", ""));
   const [draft, edit] = useState(skin);
+  const [watch, follow] = useState(false);
+  useEffect(() => {
+    let latest = 0;
+    const load = () => {
+      const n = ++latest;
+      loadSkin()
+        .then((html) => {
+          if (n !== latest) return;
+          setSkin(html);
+          if (settings) edit(html);
+        })
+        .catch(() => fail("无法载入皮肤"));
+    };
+    load();
+    const receive = (e: StorageEvent) => {
+      if (e.key === "skinRevision") load();
+    };
+    window.addEventListener("storage", receive);
+    if (settings)
+      return () => {
+        latest++;
+        window.removeEventListener("storage", receive);
+      };
+    const timer = setInterval(async () => {
+      if (!sessionStorage.getItem("followActive")) return;
+      try {
+        const html = await call<string | null>("activeSkin");
+        if (html && sessionStorage.getItem("followActive")) {
+          await applySkin(html);
+          setSkin(html);
+        }
+      } catch {
+        sessionStorage.removeItem("followActive");
+        fail("皮肤文件已不可用，保留最近一次内容");
+      }
+    }, 1200);
+    const off = listen<boolean>("skin-watch", (e) => {
+      if (e.payload) sessionStorage.setItem("followActive", "1");
+      else sessionStorage.removeItem("followActive");
+    });
+    return () => {
+      latest++;
+      window.removeEventListener("storage", receive);
+      clearInterval(timer);
+      void off.then((f) => f());
+    };
+  }, []);
+  async function activate(html: string) {
+    try {
+      await applySkin(html);
+      await call("followSkin", !!html && watch);
+      setSkin(html);
+      if (html) setSettings(false);
+      else {
+        edit("");
+        follow(false);
+      }
+    } catch {
+      fail("无法应用皮肤，请检查文件与存储空间");
+    }
+  }
   const [claudeLive, setClaudeLive] = useState(() =>
     preference("claudeLive", false),
   );
@@ -401,12 +482,11 @@ function App() {
       classic,
       live,
       claudeLive,
-      skin,
       tray,
       used,
     }))
       localStorage.setItem(key, JSON.stringify(v));
-  }, [theme, order, choices, classic, live, claudeLive, skin, tray, used]);
+  }, [theme, order, choices, classic, live, claudeLive, tray, used]);
   useEffect(() => {
     if (!settings) void call("dock", preference("dock", true)).catch(() => {});
     invoke<boolean>("autostart")
@@ -426,7 +506,8 @@ function App() {
     });
     const native = listen("native", () => {
       setSkin("");
-      localStorage.removeItem("skin");
+      sessionStorage.removeItem("followActive");
+      if (!settings) void applySkin("").catch(() => fail("恢复失败"));
     });
     const hide = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !settings) void call("hide");
@@ -473,13 +554,19 @@ function App() {
     };
   }, [ticket]);
   useEffect(() => {
-    if (settings) return;
+    if (settings) {
+      const refresh = (e: StorageEvent) => {
+        if (e.key === "order") reorder(preference("order", Object.keys(names)));
+      };
+      window.addEventListener("storage", refresh);
+      return () => window.removeEventListener("storage", refresh);
+    }
     function read() {
       setTheme(preference("theme", "system"));
       style(preference("classic", false));
       setLive(preference("live", false));
       setClaudeLive(preference("claudeLive", false));
-      setSkin(preference("skin", ""));
+
       setTray(preference("tray", [false, false]));
       setUsed(preference("used", false));
       reorder(preference("order", Object.keys(names)));
@@ -496,7 +583,7 @@ function App() {
           "classic",
           "live",
           "claudeLive",
-          "skin",
+
           "tray",
           "used",
           "reload",
@@ -699,19 +786,35 @@ function App() {
                 />
               </label>
               <h3>自定义网页皮肤</h3>
-              <Library draft={draft} edit={edit} fail={fail} />
+              <Library
+                watch={watch}
+                follow={follow}
+                draft={draft}
+                edit={edit}
+                fail={fail}
+              />
               <p>
-                仅导入可信的 HTML 或 ZIP
+                仅导入可信的 HTML、目录或 ZIP
                 皮肤。皮肤能读取用量和订阅额度，不能直接执行桌面命令。
               </p>
               <textarea
                 aria-label="皮肤 HTML"
                 value={draft}
                 maxLength={262144}
-                onChange={(e) => edit(e.target.value)}
+                onChange={(e) => {
+                  follow(false);
+                  edit(e.target.value);
+                }}
                 placeholder="粘贴 HTML 或载入示例"
               />
-              <button onClick={() => edit(example)}>载入示例</button>
+              <button
+                onClick={() => {
+                  follow(false);
+                  edit(example);
+                }}
+              >
+                载入示例
+              </button>
               <button
                 disabled={!draft.trim()}
                 onClick={() =>
@@ -726,27 +829,11 @@ function App() {
               <button
                 className="accent"
                 disabled={!draft.trim()}
-                onClick={() => {
-                  try {
-                    localStorage.setItem("skin", JSON.stringify(draft));
-                    setSkin(draft);
-                    setSettings(false);
-                  } catch {
-                    fail("皮肤占用空间过大，请减少内嵌资源");
-                  }
-                }}
+                onClick={() => activate(draft)}
               >
-                应用皮肤
+                {watch ? "应用并跟随文件更新" : "应用皮肤"}
               </button>
-              <button
-                onClick={() => {
-                  localStorage.removeItem("skin");
-                  setSkin("");
-                  edit("");
-                }}
-              >
-                恢复原生面板
-              </button>
+              <button onClick={() => activate("")}>恢复原生面板</button>
             </section>
             <section>
               <h2>订阅配额</h2>
@@ -999,11 +1086,12 @@ function App() {
               </button>
             </div>
             {classic && (
-              <nav className="tabs">
+              <nav className="tabs" aria-label="订阅产品">
                 {[...selected, ...order.filter((id) => !enabled(id))].map(
                   (id) => (
                     <button
                       key={id}
+                      aria-label={names[id]}
                       draggable
                       onDragStart={(e) =>
                         e.dataTransfer.setData("text/plain", id)
@@ -1016,6 +1104,7 @@ function App() {
                         const next = order.filter((x) => x !== from);
                         next.splice(order.indexOf(id), 0, from);
                         reorder(next);
+                        localStorage.setItem("order", JSON.stringify(next));
                       }}
                       className={enabled(id) ? "" : "dim"}
                       aria-pressed={tab === id}
@@ -1034,10 +1123,25 @@ function App() {
                     </button>
                   ),
                 )}
-                <button onClick={() => setSettings(true)}>⚙</button>
+                <button
+                  aria-label="订阅配额设置"
+                  onClick={() => setSettings(true, 2)}
+                >
+                  ⚙
+                </button>
               </nav>
             )}
-            <div className="providers">
+            <div
+              className="providers"
+              onScroll={(e) => {
+                if (!classic) return;
+                const el = e.currentTarget;
+                const pos = Math.round(
+                  el.scrollLeft / ((el.clientWidth + 7) / 2),
+                );
+                if (selected[pos]) setTab(selected[pos]);
+              }}
+            >
               {(!classic && selected.length >= 5 && !more
                 ? selected.slice(0, 3)
                 : selected
@@ -1049,6 +1153,11 @@ function App() {
                     filters.source === (id === "claude" ? "claude-code" : id)
                   }
                   q={quotas[id]}
+                  repair={() =>
+                    id === "cursor" || id === "zcode"
+                      ? setSettings(true, 2)
+                      : void act("quotaOnly", id)
+                  }
                   used={used}
                   choose={() => {
                     const source = id === "claude" ? "claude-code" : id;
@@ -1067,7 +1176,16 @@ function App() {
             )}
             {!classic && selected.length >= 5 && (
               <button onClick={() => expand(!more)}>
-                {more ? "收起" : "其余 " + (selected.length - 3) + " 个"}
+                {more ? (
+                  "收起"
+                ) : (
+                  <>
+                    其余 {selected.length - 3} 个{" "}
+                    <small>
+                      {remainder(selected.slice(3).map((id) => quotas[id]))}
+                    </small>
+                  </>
+                )}
               </button>
             )}
           </section>

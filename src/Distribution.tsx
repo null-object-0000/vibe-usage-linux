@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { format } from "./summary";
 const colors = ["#789bd5", "#80b7a4", "#d7ad73", "#bb96d1", "#828790"];
 export function Distribution({
@@ -13,6 +13,25 @@ export function Distribution({
   select?: (name: string) => void;
 }) {
   const [more, toggle] = useState(false);
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!more) return;
+    const outside = (e: PointerEvent) => {
+      if (!host.current?.contains(e.target as Node)) toggle(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopImmediatePropagation();
+        toggle(false);
+      }
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape, true);
+    };
+  }, [more]);
   const sorted = rows
     .filter(([, amount]) => amount > 0)
     .sort((a, b) => b[1] - a[1]);
@@ -28,7 +47,7 @@ export function Distribution({
   });
   const display = (n: number) => format(n, cost ? 0 : 1);
   return (
-    <div className="distribution">
+    <div className="distribution" ref={host}>
       <h3>{title}</h3>
       <div
         className="donut"
@@ -43,7 +62,7 @@ export function Distribution({
           <small>{cost ? "费用" : "Token"}</small>
         </div>
       </div>
-      {sorted.slice(0, more ? sorted.length : 4).map(([label, n], i) => (
+      {sorted.slice(0, 4).map(([label, n], i) => (
         <button
           key={label}
           className="line"
@@ -57,10 +76,32 @@ export function Distribution({
         </button>
       ))}
       {remainder > 0 && (
-        <button className="line" onClick={() => toggle(!more)}>
+        <button
+          className="line"
+          aria-expanded={more}
+          onClick={() => toggle(!more)}
+        >
           {more ? "收起" : "其余 " + (sorted.length - 4) + " 项"}
           <small>{display(remainder)}</small>
         </button>
+      )}
+      {more && remainder > 0 && (
+        <div className="distribution-list">
+          {sorted.slice(4).map(([label, n]) => (
+            <button
+              key={label}
+              className="line"
+              disabled={!select}
+              onClick={() => {
+                toggle(false);
+                select?.(label);
+              }}
+            >
+              <span>{label}</span>
+              <small>{display(n)}</small>
+            </button>
+          ))}
+        </div>
       )}
     </div>
   );
