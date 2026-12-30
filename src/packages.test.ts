@@ -146,3 +146,32 @@ it("limits resources separately and rejects conflicting directory prefixes", () 
       pack({ "css/a.css": new Uint8Array(), [path]: new Uint8Array() }),
     ).toThrow(/冲突/);
 });
+
+import { packageFetch } from "./skinResources";
+it("serves only relative GET requests from the selected package", async () => {
+  const read = packageFetch("views/main.html", [
+    ["data/a b.json", "application/json", btoa('{"value":42}')],
+    ["data/img.png", "image/png", "AAH/"],
+  ]);
+  const r = await read("../data/a%20b.json?v=1");
+  expect(r.headers.get("Content-Type")).toBe("application/json");
+  expect(await r.json()).toEqual({ value: 42 });
+  expect(
+    new Uint8Array(await (await read("../data/img.png")).arrayBuffer()),
+  ).toEqual(new Uint8Array([0, 1, 255]));
+  for (const path of [
+    "../../data/img.png",
+    "/%2e%2e/data/img.png",
+    "../%2e%2e/data/img.png",
+    "../data%2fimg.png",
+    "https://example.com/",
+    "file:///tmp/a",
+    "//host/x",
+    "missing.txt",
+  ])
+    await expect(read(path)).rejects.toThrow();
+  await expect(read("../data/img.png", { method: "POST" })).rejects.toThrow();
+  await expect(
+    read("../data/img.png", { signal: AbortSignal.abort() }),
+  ).rejects.toThrow();
+});

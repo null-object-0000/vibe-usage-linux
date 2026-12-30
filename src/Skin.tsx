@@ -1,7 +1,14 @@
+import {
+  appendIssue,
+  type Issue,
+  SkinIssues,
+  previewScript,
+  navigationGuard,
+} from "./SkinIssues";
 import { capabilities, skinActions, skinSize } from "./packages";
 import { cnyPerUsd } from "./summary";
 import { alertFor, skinReadState } from "./pace";
-import { useEffect, useRef, useState, useMemo } from "react";
+import { useLayoutEffect, useEffect, useRef, useState, useMemo } from "react";
 import { call, names, type Quota } from "./api";
 import {
   skinData,
@@ -248,17 +255,21 @@ export function Skin(props: Props) {
   useEffect(() => {
     size(skinSize(props.html).height);
   }, [props.html]);
+  const [issues, setIssues] = useState<Issue[]>([]);
+  const issueHeight = issues.length ? 42 + Math.min(3, issues.length) * 54 : 0;
+  const reportIssue = (issue: Issue) =>
+    setIssues((list) => appendIssue(list, issue));
   const visibleHeight = Math.min(
     Math.max(80, Math.ceil(height)),
-    Math.max(80, screen.availHeight - 96),
+    Math.max(80, screen.availHeight - 96 - issueHeight),
   );
   useEffect(() => {
     void call("fit", {
       width: initial.width,
-      height: visibleHeight + (props.preview ? 0 : 32),
+      height: visibleHeight + (props.preview ? issueHeight : 32),
       skin: true,
     }).catch(() => {});
-  }, [initial.width, visibleHeight, props.preview]);
+  }, [initial.width, visibleHeight, props.preview, issueHeight]);
   useEffect(
     () => () => {
       if (!props.preview)
@@ -287,31 +298,99 @@ export function Skin(props: Props) {
       });
     return text;
   }, [props.html, script, faces, needsFonts]);
-  const doc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src ${nonce ? "'nonce-" + nonce + "'" : "'unsafe-inline'"}; font-src data:; img-src data:; base-uri 'none'; form-action 'none'"><script ${script}>
+  // Bind data and replies to the document that booted our bridge. A later
+  // iframe navigation keeps the WindowProxy, but cannot inherit its port.
+  const bridgeId = useMemo(() => crypto.randomUUID(), [html]);
+  const port = useRef<MessagePort | null>(null);
+  const prefix = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src ${nonce ? "'nonce-" + nonce + "'" : "'unsafe-inline'"}; font-src data:; img-src data:; base-uri 'none'; form-action 'none'"><script ${script}>
  (()=>{
+ ${props.preview ? previewScript : ""}
+ ${navigationGuard}
+ const {port1,port2}=new MessageChannel();
+ parent.postMessage({bridge:${JSON.stringify(bridgeId)}},"*",[port2]);
  const callbacks=new Set(),pending=new Map()
  let seq=0
  const store=(name,key,value)=>new Promise(resolve=>{
  try{
  if(typeof key!=='string'||(name==='set'&&JSON.stringify(value)===undefined))throw Error()
  const id=++seq;pending.set(id,resolve)
- parent.postMessage({name,key,id,value:name==='set'?JSON.parse(JSON.stringify(value)):null},'*')
+ port1.postMessage({name,key,id,value:name==='set'?JSON.parse(JSON.stringify(value)):null})
  }catch{resolve({ok:false,reason:'invalidArgs'})}
  })
  const actions=${JSON.stringify(skinActions)}
  window.vibeUsage={storage:{get:key=>store("get",key),set:(key,value)=>store("set",key,value)},interfaceVersion:1,capabilities:${JSON.stringify(capabilities)},data:null,onUpdate(fn){callbacks.add(fn);return ()=>callbacks.delete(fn)},action(name,args={}){
  if(!actions.includes(name))return Promise.resolve({ok:false,reason:'unknownAction'})
- return new Promise(resolve=>{const id=++seq;pending.set(id,resolve);try{parent.postMessage({name,args,id},'*')}catch{pending.delete(id);resolve({ok:false,reason:'invalidArgs'})}})
+ return new Promise(resolve=>{const id=++seq;pending.set(id,resolve);try{port1.postMessage({name,args,id})}catch{pending.delete(id);resolve({ok:false,reason:'invalidArgs'})}})
  }}
- addEventListener('message',e=>{if(e.source!==parent)return;if(e.data.reply){pending.get(e.data.reply)?.(e.data.result);pending.delete(e.data.reply);return}vibeUsage.data=e.data;callbacks.forEach(fn=>{try{fn(e.data)}catch{}})})
+ port1.onmessage=e=>{if(e.data.reply){pending.get(e.data.reply)?.(e.data.result);pending.delete(e.data.reply);return}vibeUsage.data=e.data;callbacks.forEach(fn=>{try{fn(e.data)}catch(error){if(typeof report==="function")report("script",error?.message)}})}
  })();
- </script>${html}`;
-  const send = () =>
-    ref.current?.contentWindow?.postMessage(
-      JSON.parse(JSON.stringify(snapshot(props))),
-      "*",
+ </script>`;
+  const doc = prefix + html;
+  const deadline = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!props.preview || !ref.current) return;
+    setIssues([]);
+    const offset = prefix.split("\n").length - 1;
+    const lines = html.split(/\r\n?|\n/).length;
+    const receive = (e: MessageEvent) => {
+      if (e.source !== ref.current?.contentWindow || e.data?.skinIssue !== true)
+        return;
+      const { kind, detail, line } = e.data;
+      if (
+        !["script", "navigation", "load", "policy"].includes(kind) ||
+        typeof detail !== "string"
+      )
+        return;
+      reportIssue({
+        kind,
+        detail: detail.slice(0, 4096),
+        line:
+          Number.isSafeInteger(line) && line > offset && line <= offset + lines
+            ? line - offset
+            : undefined,
+      });
+    };
+    window.addEventListener("message", receive);
+    deadline.current = window.setTimeout(
+      () => reportIssue({ kind: "timeout", detail: "3 秒内未完成加载" }),
+      3000,
     );
+    return () => {
+      window.clearTimeout(deadline.current);
+      window.removeEventListener("message", receive);
+    };
+  }, [props.preview, html, prefix]);
+  const send = () =>
+    port.current?.postMessage(JSON.parse(JSON.stringify(snapshot(props))));
+  const handle = useRef<(event: MessageEvent) => void>(() => {});
+  const refresh = useRef(send);
   useEffect(() => {
+    if (!props.preview) return;
+    const tick = window.setInterval(() => refresh.current(), 30000);
+    return () => window.clearInterval(tick);
+  }, [props.preview]);
+  useLayoutEffect(() => {
+    const connect = (event: MessageEvent) => {
+      if (
+        port.current ||
+        event.source !== ref.current?.contentWindow ||
+        event.data?.bridge !== bridgeId ||
+        !event.ports[0]
+      )
+        return;
+      port.current = event.ports[0];
+      port.current.onmessage = (e) => handle.current(e);
+      refresh.current();
+    };
+    window.addEventListener("message", connect);
+    return () => {
+      window.removeEventListener("message", connect);
+      port.current?.close();
+      port.current = null;
+    };
+  }, [bridgeId]);
+  useLayoutEffect(() => {
+    refresh.current = send;
     send();
     const keyPromise = crypto.subtle
       ?.digest("SHA-256", new TextEncoder().encode(props.html))
@@ -323,12 +402,13 @@ export function Skin(props: Props) {
           ).join(""),
       );
     const receive = async (event: MessageEvent) => {
-      if (!ref.current || event.source !== ref.current.contentWindow) return;
+      const sender = port.current;
+      if (!sender || event.target !== sender) return;
       const { name, args } = event.data ?? {};
       if (name === "get" || name === "set") {
         const { key, value, id } = event.data;
         const respond = (result: object) =>
-          ref.current?.contentWindow?.postMessage({ reply: id, result }, "*");
+          sender.postMessage({ reply: id, result });
         if (typeof key !== "string" || !props.scope)
           return respond({ ok: false, reason: "invalidArgs" });
         try {
@@ -357,13 +437,10 @@ export function Skin(props: Props) {
         }
       }
       const reply = (reason?: string) =>
-        ref.current?.contentWindow?.postMessage(
-          {
-            reply: event.data.id,
-            result: reason ? { ok: false, reason } : { ok: true },
-          },
-          "*",
-        );
+        sender.postMessage({
+          reply: event.data.id,
+          result: reason ? { ok: false, reason } : { ok: true },
+        });
       if (!args || typeof args !== "object" || Array.isArray(args))
         return reply("invalidArgs");
       if (name === "resizeHeight") {
@@ -371,6 +448,8 @@ export function Skin(props: Props) {
         size(Math.max(200, Math.round(args.height)));
         return reply();
       }
+      if (props.preview && skinActions.includes(name))
+        reportIssue({ kind: "action", detail: name });
       if (props.preview || document.hidden) return reply("unavailable");
       if (name === "useDefaultPanel") {
         reply();
@@ -460,24 +539,29 @@ export function Skin(props: Props) {
       if (limited) keys.forEach((key) => cooldown.set(key, Date.now()));
       reply();
     };
-    window.addEventListener("message", receive);
-    return () => window.removeEventListener("message", receive);
+    handle.current = receive;
   }, [props]);
   if (needsFonts && !faces) return <div role="status">加载皮肤…</div>;
   return (
-    <iframe
-      key={props.html}
-      ref={ref}
-      sandbox="allow-scripts"
-      title="自定义皮肤"
-      style={{
-        display: "block",
-        width: "100%",
-        border: 0,
-        height: visibleHeight,
-      }}
-      srcDoc={doc}
-      onLoad={send}
-    />
+    <>
+      <iframe
+        key={props.html}
+        ref={ref}
+        sandbox="allow-scripts"
+        title="自定义皮肤"
+        style={{
+          display: "block",
+          width: "100%",
+          border: 0,
+          height: visibleHeight,
+        }}
+        srcDoc={doc}
+        onLoad={() => {
+          window.clearTimeout(deadline.current);
+          send();
+        }}
+      />
+      {issueHeight > 0 && <SkinIssues items={issues} height={issueHeight} />}
+    </>
   );
 }

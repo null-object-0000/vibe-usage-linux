@@ -887,3 +887,44 @@ footer button + button {
 .usage-figures[inert] .chart-readout {
   display: none;
 }
+.skin-issues {
+  background: var(--bg);
+  color: var(--ink);
+  border-top: 1px solid var(--line);
+  padding: 0 14px 5px;
+  display: flex;
+  flex-direction: column;
+  font: 13px system-ui, sans-serif;
+}
+.skin-issues > .row {
+  justify-content: space-between;
+  flex: 0 0 36px;
+}
+.skin-issues button {
+  font-size: 12px;
+  background: var(--card);
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.skin-issues [role="log"] {
+  overflow-y: auto;
+}
+.skin-issues [role="log"] > div {
+  display: flex;
+  gap: 8px;
+  min-height: 54px;
+  padding: 5px 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.skin-issues [aria-hidden] {
+  color: #dc8211;
+  font-size: 16px;
+}
+.skin-issues small {
+  display: block;
+  margin-top: 3px;
+  font: 12px/1.4 system-ui;
+  color: var(--sub);
+}

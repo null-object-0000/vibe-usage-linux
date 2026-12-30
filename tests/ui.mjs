@@ -39,6 +39,16 @@ try {
           ({ label, classic }) => {
             if (window.top !== window) return;
             if (location.search === "?testSkin") label = "main";
+            if (location.search === "?preview") {
+              label = "preview";
+              Object.defineProperty(navigator, "clipboard", {
+                value: {
+                  writeText: async (text) => {
+                    window.copied = text;
+                  },
+                },
+              });
+            }
             localStorage.setItem("classic", JSON.stringify(classic));
             localStorage.setItem("live", "true");
             const now = Date.now();
@@ -144,6 +154,11 @@ try {
             const api = window.__TAURI_INTERNALS__;
             const invoke = api.invoke;
             api.invoke = (cmd, args) => {
+              if (args?.action === "previewData")
+                return Promise.resolve({
+                  html: '<a href="https://example.invalid/secret">blocked</a>\n<script>throw new Error("private detail")</script>\n<script>vibeUsage.action("quit",{private:"argument"})</script>',
+                  quotas: [],
+                });
               if (args?.action === "chooseSkin")
                 return Promise.resolve("<p>draft-watch</p>");
               if (args?.action === "followSkin")
@@ -444,8 +459,9 @@ try {
                   '<script type="module" src="js/start.js"></script>',
                 ),
                 "js/start.js": strToU8(
-                  "const name='helper';const {value}=await import(`../views/${name}.mjs`);await import('../views/'+name+'.mjs');document.title=value;document.body.textContent=globalThis.loaded===1&&!globalThis.unused?value:'failed'",
+                  "const name='helper';const {value}=await import(`../views/${name}.mjs`);await import('../views/'+name+'.mjs');const payload=await (await fetch('./data/settings.json')).json();const denied=await fetch('../outside.txt').then(()=>false,()=>true);document.title=value;document.body.textContent=payload.enabled&&denied&&globalThis.loaded===1&&!globalThis.unused?value:'failed'",
                 ),
+                "data/settings.json": strToU8('{"enabled":true}'),
                 "views/helper.mjs": strToU8(
                   "globalThis.loaded=(globalThis.loaded||0)+1;export {value} from '../shared.js'",
                 ),
@@ -580,6 +596,25 @@ try {
           }
         }
         assert.deepEqual(errors, []);
+        if (label === "settings" && !classic) {
+          await p.goto("http://localhost/index.html?preview");
+          const log = p.getByRole("log");
+          await log.getByText(/脚本错误/).waitFor();
+          await log.getByText("动作不可用", { exact: false }).waitFor();
+          await p.frameLocator("iframe").getByText("blocked").press("Enter");
+          await log.getByText(/导航被拦截/).waitFor();
+          assert.equal(await log.locator(":scope > div").count(), 3);
+          await p.waitForFunction(
+            () =>
+              window.lastFit?.height === Math.min(404, screen.availHeight - 96),
+          );
+          await p.getByText("复制报错").click();
+          await p.waitForFunction(() => !!window.copied);
+          const copied = await p.evaluate(() => window.copied);
+          assert.match(copied, /脚本错误　预览 HTML · 第 2 行/);
+          assert.doesNotMatch(copied, /private|secret|example|quit|argument/);
+          assert.deepEqual(errors, ["private detail"]);
+        }
         console.log(label, colorScheme, classic ? "classic" : "modern", "OK");
         await p.close();
       }

@@ -1,3 +1,4 @@
+import { packageFetch } from "./skinResources";
 import { call } from "./api";
 import { unzipSync, strFromU8 } from "fflate";
 
@@ -61,6 +62,22 @@ const mime: Record<string, string> = {
   woff2: "font/woff2",
   woff: "font/woff",
 };
+const resourceTypes: Record<string, string> = {
+  ...mime,
+  html: "text/html",
+  css: "text/css",
+  js: "text/javascript",
+  mjs: "text/javascript",
+  json: "application/json",
+  txt: "text/plain",
+  md: "text/markdown",
+};
+function encode(bytes: Uint8Array) {
+  let raw = "";
+  for (let i = 0; i < bytes.length; i += 8192)
+    raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(raw);
+}
 function validate() {
   const paths = new Map<
     string,
@@ -176,11 +193,12 @@ function assemble(files: Record<string, Uint8Array>) {
     const type = mime[path.split(/[?#]/)[0].split(".").pop()!.toLowerCase()];
     if (!type) throw Error("资源格式不支持");
     consume(bytes.length * 1.35);
-    let raw = "";
-    for (let i = 0; i < bytes.length; i += 8192)
-      raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
     return (
-      "data:" + type + ";base64," + btoa(raw) + (path.match(/#.*$/)?.[0] ?? "")
+      "data:" +
+      type +
+      ";base64," +
+      encode(bytes) +
+      (path.match(/#.*$/)?.[0] ?? "")
     );
   }
   function inline(text: string, from: string) {
@@ -269,6 +287,35 @@ function assemble(files: Record<string, Uint8Array>) {
       if (key.startsWith(root) && /\.m?js$/i.test(key))
         sources[key.slice(root.length)] = code(key);
     }
+  let loader = "";
+  if (
+    /\bfetch\b/.test(html) ||
+    Object.values(sources).some((code) => /\bfetch\b/.test(code))
+  ) {
+    const assets = [];
+    for (const key of names) {
+      if (!key.startsWith(root)) continue;
+      const ext = key.split(".").pop()!.toLowerCase();
+      if (Object.hasOwn(resourceTypes, ext))
+        assets.push([
+          key.slice(root.length),
+          resourceTypes[ext],
+          encode(files[key]),
+        ]);
+    }
+    const args = JSON.stringify([entry.slice(root.length), assets]).replaceAll(
+      "<",
+      "\\u003c",
+    );
+    loader =
+      "<script>window.fetch=(" +
+      packageFetch.toString() +
+      ")(..." +
+      args +
+      ");</script>\n";
+    if (new TextEncoder().encode(loader + html).length > packageLimit * 2)
+      throw Error("皮肤引用的资源过多");
+  }
   return {
     modules: entries.length ? { marker, entries, files: sources } : undefined,
     html:
@@ -277,6 +324,7 @@ function assemble(files: Record<string, Uint8Array>) {
       " " +
       size.height +
       " -->\n" +
+      loader +
       html,
     name: typeof meta.name === "string" ? meta.name : "",
   };
