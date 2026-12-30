@@ -40,16 +40,24 @@ export function range(period: string, dates: string[], now: number) {
   start.setHours(0, 0, 0, 0);
   if (period === "24H") start.setTime(now - 86400000);
   else if (period === "自定义") {
+    if (
+      dates.length !== 2 ||
+      dates.some(
+        (d) =>
+          !/^\d{4}-\d{2}-\d{2}$/.test(d) ||
+          !Number.isFinite(Date.parse(d)) ||
+          new Date(d).toISOString().slice(0, 10) !== d,
+      ) ||
+      dates[0] < "2023-01-01" ||
+      Date.parse(dates[1] + "T00:00:00") > now
+    )
+      throw Error("日期须在 2023 年 1 月 1 日至今天之间");
     start.setTime(Date.parse(dates[0] + "T00:00:00"));
     end.setTime(Date.parse(dates[1] + "T23:59:59.999"));
   } else if (period !== "今天")
     start.setDate(start.getDate() - parseInt(period) + 1);
-  if (
-    !Number.isFinite(+start + +end) ||
-    end < start ||
-    +end - +start > 91 * 86400000
-  )
-    throw Error("请选择有效日期，最多 90 天");
+  if (!Number.isFinite(+start + +end) || end < start)
+    throw Error("结束日期不能早于开始日期");
   return {
     from: +start,
     to: +end,

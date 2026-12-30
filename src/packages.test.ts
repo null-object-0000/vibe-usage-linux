@@ -1,0 +1,31 @@
+import { it, expect } from "vitest";
+import { zipSync, strToU8 } from "fflate";
+import { unpack } from "./packages";
+it("resolves resources in a packaged skin without writing to disk", () => {
+  const skin = unpack(
+    zipSync({
+      "demo/manifest.json": strToU8('{"name":"demo","interfaceVersion":1}'),
+      "demo/index.html": strToU8(
+        '<link rel="stylesheet" href="theme.css"><script src="app.js"></script>',
+      ),
+      "demo/theme.css": strToU8('body{background:url("image.png")}'),
+      "demo/image.png": new Uint8Array([0, 1, 2]),
+      "demo/app.js": strToU8("vibeUsage.onUpdate(render)"),
+    }),
+  );
+  expect(skin.name).toBe("demo");
+  expect(skin.html).toContain("data:image/png;base64,AAEC");
+  expect(skin.html).toContain("<script>vibeUsage.onUpdate(render)</script>");
+});
+it("rejects traversal, oversized contents and unsupported interfaces", () => {
+  const cases: Record<string, Uint8Array>[] = [
+    { "../a": strToU8("x") },
+    { huge: new Uint8Array(2097153) },
+    { "manifest.json": strToU8('{"interfaceVersion":2}') },
+  ];
+  for (const files of cases) {
+    expect(() =>
+      unpack(zipSync(Object.assign({ "index.html": strToU8("test") }, files))),
+    ).toThrow();
+  }
+});

@@ -11,7 +11,12 @@ import { join, dirname } from "node:path";
 import { homedir, hostname } from "node:os";
 import { EXTRA_ROOT_SOURCES } from "./cli/src/extra-roots.js";
 import { execFile, execFileSync } from "node:child_process";
-import { loadConfig, saveConfig, getConfigPath } from "./cli/src/config.js";
+import {
+  patchConfig,
+  loadConfig,
+  saveConfig,
+  getConfigPath,
+} from "./cli/src/config.js";
 import { currentApiUrl, isPlaintextRemoteApiUrl } from "./cli/src/api-url.js";
 import { getJson, requestDeviceCode, pollDeviceCode } from "./cli/src/api.js";
 import { trustedLoginUrl } from "./cli/src/login-page.js";
@@ -27,7 +32,7 @@ import {
 } from "./cli/src/daemon-cli.js";
 import { query, claude, shouldSync } from "./core.mjs";
 
-import { desktopProxy } from "./proxy.mjs";
+import { desktopProxy, proxyReachable } from "./proxy.mjs";
 import { setupEnvProxy } from "./cli/src/env-proxy.js";
 import { setupSystemProxy } from "./cli/src/system-route.js";
 
@@ -121,10 +126,37 @@ function history() {
       durationMs,
     }));
 }
+const scope = createHash("sha256")
+  .update(JSON.stringify([server, config?.apiKey]))
+  .digest("hex");
+const credentialFile = join(base, "zcode.json");
+const region = read(credentialFile)?.region;
+function secret(operation, input) {
+  return execFileSync(
+    "/usr/bin/secret-tool",
+    [
+      operation,
+      ...(operation === "store" ? ["--label=Vibe Usage Linux · ZCode"] : []),
+      "application",
+      "vibe-usage-linux",
+      "product",
+      "zcode",
+    ],
+    {
+      input: input ?? "",
+      encoding: "utf8",
+      timeout: 30000,
+      stdio: ["pipe", "pipe", "ignore"],
+    },
+  ).trim();
+}
 function status() {
   const check = readCheck(dir);
   const profile = join(process.env.CLAUDE_CONFIG_DIR || home, ".claude.json");
   return {
+    scope,
+    region,
+    project: config?.lastUploadProject,
     linked,
     external: external(),
     enabled: prefs.enabled !== false,
@@ -154,7 +186,7 @@ function open(url) {
   run("/usr/bin/xdg-open", [target.href]);
 }
 async function login(relink) {
-  if (!relink && (linked || existsSync(getConfigPath())))
+  if (!relink && (linked || (!config && existsSync(getConfigPath()))))
     throw Error("已有 CLI 配置，请先检查账号状态");
   const device = await requestDeviceCode(server, {
     clientName: "Vibe Usage Linux",
@@ -181,7 +213,7 @@ async function poll() {
     !response.apiKey ||
     read(pending)?.code !== ticket.code ||
     ticket.server !== server ||
-    (!ticket.relink && existsSync(getConfigPath()))
+    (!ticket.relink && (linked || (!config && existsSync(getConfigPath()))))
   )
     throw Error("登录已取消或账号配置已变更");
   saveConfig({
@@ -238,20 +270,43 @@ async function dashboard(opts) {
     activity: time,
   };
 }
-function sync(manual) {
+async function sync(manual) {
   if (!linked) return false;
-  if (
-    !manual &&
-    !shouldSync({
-      linked,
-      enabled: prefs.enabled,
-      external: external(),
-      now: Date.now(),
-      last: Date.parse(history().at(-1)?.endedAt),
-    })
-  )
-    return false;
-  launch(cli, ["sync", "--no-daemon"], 600000);
+  const retryPath = join(base, "proxy-retry.json");
+  const last = history().at(-1);
+  const retry = read(retryPath);
+  if (!manual) {
+    if (external() || prefs.enabled === false) return false;
+    if (
+      retry?.scope === scope &&
+      retry.last === last?.endedAt &&
+      Date.now() < retry.expires
+    ) {
+      if ((await proxyReachable(process.env)) === false) return false;
+    } else if (
+      !shouldSync({
+        linked,
+        enabled: prefs.enabled,
+        external: false,
+        now: Date.now(),
+        last: Date.parse(last?.endedAt),
+      })
+    )
+      return false;
+  }
+  rmSync(retryPath, { force: true });
+  try {
+    launch(cli, ["sync", "--no-daemon"], 600000);
+  } catch (error) {
+    if (!manual && !retry && (await proxyReachable(process.env)) === false) {
+      write(retryPath, {
+        scope,
+        last: history().at(-1)?.endedAt,
+        expires: Date.now() + 1800000,
+      });
+    }
+    throw error;
+  }
   return true;
 }
 async function main(action, payload) {
@@ -293,6 +348,37 @@ async function main(action, payload) {
   )
     throw Error("无法跟随桌面代理");
   switch (action) {
+    case "reset":
+      if (
+        !linked ||
+        payload !== scope ||
+        !patchConfig(config.apiKey, {
+          apiKey: undefined,
+          lastUploadProject: undefined,
+          lastUploadProjectApiUrl: undefined,
+        })
+      )
+        throw Error();
+      rmSync(pending, { force: true });
+      return true;
+    case "credential":
+      if (payload?.remove === true) {
+        secret("clear");
+        rmSync(credentialFile, { force: true });
+        return true;
+      }
+      if (
+        !["bigmodel", "zai"].includes(payload?.region) ||
+        typeof payload.key !== "string" ||
+        !/^\S{1,1024}$/.test(payload.key.trim())
+      )
+        throw Error();
+      secret(
+        "store",
+        JSON.stringify({ region: payload.region, key: payload.key.trim() }),
+      );
+      write(credentialFile, { region: payload.region });
+      return true;
     case "status":
       return status();
     case "sources": {
@@ -382,6 +468,30 @@ async function main(action, payload) {
         ].includes(x),
       );
       if (!ids.length) return [];
+      if (region && ids.includes("zcode")) {
+        if (ids.length > 1)
+          return (
+            await Promise.all(
+              ids.map((id) =>
+                separate("quota", [id]).catch(() => [
+                  {
+                    id,
+                    status: "unavailable",
+                    meters: [],
+                    message: "读取额度失败",
+                  },
+                ]),
+              ),
+            )
+          ).flat();
+        const saved = JSON.parse(secret("lookup"));
+        if (saved.region !== region || !saved.key) throw Error();
+        delete process.env.BIGMODEL_API_KEY;
+        delete process.env.Z_AI_API_KEY;
+        process.env[
+          region === "bigmodel" ? "BIGMODEL_API_KEY" : "Z_AI_API_KEY"
+        ] = saved.key;
+      }
       return JSON.parse(
         launch(
           cli,
@@ -422,7 +532,10 @@ const providers = {
   "kimi-code": "https://api.kimi.com/",
   cursor: "https://api2.cursor.sh/",
   grok: "https://cli-chat-proxy.grok.com/",
-  zcode: "https://api.z.ai/",
+  zcode:
+    region === "bigmodel" || (!region && process.env.BIGMODEL_API_KEY)
+      ? "https://open.bigmodel.cn/"
+      : "https://api.z.ai/",
   antigravity: "https://daily-cloudcode-pa.googleapis.com/",
   "opencode-go": "https://opencode.ai/",
 };
@@ -448,6 +561,8 @@ try {
   process.stdout.write("\nVUL:" + JSON.stringify({ result }));
 } catch (e) {
   const errors = {
+    credential: "无法更新 ZCode 密钥，请检查系统密钥环和 secret-tool",
+    reset: "账号已变更，请重新确认",
     sources: "目录操作失败，请检查目录类型、路径和读取权限",
     usage: "读取失败，请检查网络与账号",
     login: "无法发起登录，请检查网络与浏览器",

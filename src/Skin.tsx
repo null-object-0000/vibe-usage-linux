@@ -77,7 +77,7 @@ function snapshot({
       appearance: getComputedStyle(document.documentElement).colorScheme,
       quotaDisplayMode: used ? "used" : "remaining",
       cnyPerUsd: 7,
-      appVersion: "0.4.0",
+      appVersion: "0.5.0",
     },
     sync: sync ?? { state: "idle", lastSuccessAt: null },
     app: { platform: "linux", updateAvailable: false, updateVersion: null },
@@ -189,7 +189,7 @@ function snapshot({
           q.id === "claude"
             ? all.filter((m) => !["5h", "7d"].includes(m.label))
             : [],
-        extraUsage: null,
+        extraUsage: q.extraUsage ?? null,
       };
     }),
   };
@@ -201,7 +201,7 @@ export function Skin(props: Props) {
     document.querySelector<HTMLScriptElement>("script[nonce]")?.nonce || "";
   const script = nonce ? 'nonce="' + nonce + '"' : "";
   const html = props.html.replace(/<script(?=[\s>])/gi, "<script " + script);
-  const doc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src ${nonce ? "'nonce-" + nonce + "'" : "'unsafe-inline'"}; img-src data:; base-uri 'none'; form-action 'none'"><script ${script}>
+  const doc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src ${nonce ? "'nonce-" + nonce + "'" : "'unsafe-inline'"}; font-src data:; img-src data:; base-uri 'none'; form-action 'none'"><script ${script}>
  const callbacks=new Set(),pending=new Map()
  let seq=0
  const store=(name,key,value)=>new Promise(resolve=>{
@@ -304,8 +304,7 @@ export function Skin(props: Props) {
                 new Date(d).toISOString().slice(0, 10) !== d ||
                 new Date(d + "T00:00:00").getTime() > Date.now(),
             ) ||
-            args.from > args.to ||
-            Date.parse(args.to) - Date.parse(args.from) >= 90 * 86400000
+            args.from > args.to
           )
             return reply("invalidArgs");
           props.setDates(

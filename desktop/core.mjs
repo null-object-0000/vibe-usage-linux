@@ -3,7 +3,12 @@ export function query({ from, to, hourly, filters = {} }) {
     !Number.isFinite(from) ||
     !Number.isFinite(to) ||
     to < from ||
-    to - from > 91 * 86400000
+    to - from >
+      Math.max(
+        91 * 86400000,
+        Date.now() - new Date(2023, 0, 1).getTime() + 86400000,
+      ) ||
+    (hourly && to - from > 2 * 86400000)
   )
     throw Error("日期范围无效");
   const q = new URLSearchParams({
@@ -65,9 +70,27 @@ export function claude(profile) {
         resetsAt: reset.toISOString(),
       });
   }
-  return meters.length && Number.isFinite(cache.fetchedAtMs)
+  const extra = cache.utilization?.extra_usage;
+  const spend = Number.isFinite(extra?.used_credits)
+    ? extra.used_credits / 100
+    : 0;
+  const limit = Number.isFinite(extra?.monthly_limit)
+    ? extra.monthly_limit / 100
+    : 0;
+  const extraUsage =
+    typeof extra?.is_enabled === "boolean"
+      ? {
+          enabled: extra.is_enabled,
+          spend,
+          limit,
+          utilization: limit > 0 ? (100 * spend) / limit : null,
+        }
+      : null;
+  return (meters.length || extraUsage?.enabled) &&
+    Number.isFinite(cache.fetchedAtMs)
     ? {
         id: "claude",
+        extraUsage,
         meters,
         fetchedAt: new Date(cache.fetchedAtMs).toISOString(),
         source: "local",

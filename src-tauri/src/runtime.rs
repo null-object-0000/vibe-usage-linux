@@ -27,7 +27,7 @@ fn runtime() -> Result<PathBuf, String> {
 
 pub fn call(action: &str, payload: Value) -> Result<Value, String> {
     let _guard = match action {
-        "sources" | "sync" | "tick" | "takeover" | "restore" => {
+        "reset" | "credential" | "poll" | "sources" | "sync" | "tick" | "takeover" | "restore" => {
             Some(SYNC.try_lock().map_err(|_| "正在同步，请稍后再试")?)
         }
         "check" => Some(UPDATE.try_lock().map_err(|_| "正在检查 CLI 更新")?),
@@ -61,10 +61,14 @@ pub fn call(action: &str, payload: Value) -> Result<Value, String> {
     }
     Ok(reply["result"].take())
 }
-pub fn start() {
+pub fn start(app: tauri::AppHandle) {
+    use tauri::Emitter;
     for (action, secs) in [("tick", 60), ("check", 3600)] {
+        let app = app.clone();
         thread::spawn(move || loop {
-            let _ = call(action, Value::Null);
+            if call(action, Value::Null).is_ok_and(|v| v == true) && action == "tick" {
+                let _ = app.emit("synced", ());
+            }
             thread::sleep(Duration::from_secs(secs));
         });
     }

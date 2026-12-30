@@ -169,3 +169,37 @@ export function pacRoute(env, targets, get, lookup = pacLookup) {
     return false;
   }
 }
+
+// Only probe the configured proxy after a failed upload. No credentials or
+// application data are sent by this TCP reachability check.
+export async function proxyReachable(env, connect) {
+  const url =
+    env.https_proxy || env.HTTPS_PROXY || env.all_proxy || env.ALL_PROXY;
+  if (!url) return null;
+  try {
+    const proxy = new URL(url);
+    const port = Number(
+      proxy.port ||
+        { "https:": 443, "http:": 80, "socks5:": 1080, "socks5h:": 1080 }[
+          proxy.protocol
+        ],
+    );
+    if (!port) return null;
+    const open = connect ?? (await import("node:net")).createConnection;
+    return await new Promise((resolve) => {
+      const socket = open({
+        host: proxy.hostname.replace(/^\[|\]$/g, ""),
+        port,
+      });
+      const done = (ok) => {
+        socket.destroy();
+        resolve(ok);
+      };
+      socket.setTimeout(1500, () => done(false));
+      socket.once("error", () => done(false));
+      socket.once("connect", () => done(true));
+    });
+  } catch {
+    return null;
+  }
+}

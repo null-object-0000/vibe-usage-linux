@@ -145,3 +145,50 @@ test("sends all activity filters using repeated URL parameters", () => {
   assert.deepEqual(params.getAll("hostname"), ["a+b", "a b"]);
   assert.equal(params.has("model"), false);
 });
+test("multi-year queries require day granularity", () => {
+  const span = { from: +new Date(2023, 0, 1), to: +new Date(2025, 11, 31) };
+  assert.match(query(span).activity, /granularity=day/);
+  assert.throws(() => query({ ...span, hourly: true }));
+});
+import { proxyReachable } from "../desktop/proxy.mjs";
+import { EventEmitter } from "node:events";
+test("proxy readiness probes the proxy only and skips direct connections", async () => {
+  assert.equal(await proxyReachable({}), null);
+  for (const event of ["error", "connect"]) {
+    const ok = await proxyReachable(
+      { HTTPS_PROXY: "http://localhost:7890" },
+      (opts) => {
+        assert.deepEqual(opts, { host: "localhost", port: 7890 });
+        const s = Object.assign(new EventEmitter(), {
+          destroy() {},
+          setTimeout() {},
+        });
+        queueMicrotask(() => s.emit(event));
+        return s;
+      },
+    );
+    assert.equal(ok, event === "connect");
+  }
+});
+test("Claude Ultra and extra credit amounts match the macOS display units", () => {
+  const result = parseReply(
+    {
+      subscription_type: "max",
+      rate_limits: {
+        extra_usage: {
+          is_enabled: true,
+          used_credits: 125,
+          monthly_limit: 500,
+        },
+      },
+    },
+    "Claude Ultra",
+  );
+  assert.equal(result.planLabel, "Ultra");
+  assert.deepEqual(result.extraUsage, {
+    enabled: true,
+    spend: 1.25,
+    limit: 5,
+    utilization: 25,
+  });
+});

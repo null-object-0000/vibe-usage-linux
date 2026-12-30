@@ -107,3 +107,26 @@ test("Claude subprocess sends only initialization and a usage query", (t) => {
   assert.equal(q?.planLabel, "Max");
   assert.equal(q?.meters[0].utilization, 22);
 });
+test("unlink only the reviewed account, preserving CLI settings and local files", (t) => {
+  const { home, run } = sandbox(t);
+  mkdirSync(join(home, "config"));
+  const file = join(home, "config/config.json");
+  const initial = {
+    apiKey: "first",
+    apiUrl: "http://127.0.0.1:1",
+    hostname: "test",
+    lastUploadProject: false,
+  };
+  writeFileSync(file, JSON.stringify(initial));
+  const { scope, project } = run("status");
+  assert.equal(project, false);
+  writeFileSync(file, JSON.stringify({ ...initial, apiKey: "second" }));
+  assert.equal(run("reset", scope), undefined);
+  assert.equal(JSON.parse(readFileSync(file)).apiKey, "second");
+  assert.equal(run("reset", run("status").scope), true);
+  assert.equal(run("status").linked, false);
+  assert.deepEqual(JSON.parse(readFileSync(file)), {
+    apiUrl: initial.apiUrl,
+    hostname: "test",
+  });
+});

@@ -5,7 +5,13 @@ type Sources = {
   supported: string[];
   roots: Record<string, string[]>;
 };
-export function Sources({ linked }: { linked: boolean }) {
+export function Sources({
+  linked,
+  directories = false,
+}: {
+  linked: boolean;
+  directories?: boolean;
+}) {
   const [data, set] = useState<Sources>(),
     [source, select] = useState("codex"),
     [path, input] = useState(""),
@@ -31,27 +37,32 @@ export function Sources({ linked }: { linked: boolean }) {
     void update();
   }, []);
   return (
-    <section>
-      <h2>用量来源与额外目录</h2>
+    <div>
+      <h2>{directories ? "数据目录" : "用量来源"}</h2>
       {error && <p role="alert">{error}</p>}
       {data && (
         <>
-          <p>
-            {data.sources
-              .filter((s) => s.detected)
-              .map((s) => s.name)
-              .join(" · ") || "未检测到来源"}
-          </p>
-          <details>
-            <summary>全部支持的来源</summary>
-            {data.sources.map((s) => (
-              <div key={s.id} className="row">
-                {s.name}
-                <small>{s.detected ? "已检测" : "未检测"}</small>
-              </div>
-            ))}
-          </details>
-          {linked && (
+          {!directories && (
+            <>
+              <p>
+                {data.sources
+                  .filter((s) => s.detected)
+                  .map((s) => s.name)
+                  .join(" · ") || "未检测到来源"}
+              </p>
+              <details>
+                <summary>全部支持的来源</summary>
+                {data.sources.map((s) => (
+                  <div key={s.id} className="row">
+                    {s.name}
+                    <small>{s.detected ? "已检测" : "未检测"}</small>
+                  </div>
+                ))}
+              </details>
+            </>
+          )}
+          {directories && !linked && <p>请先链接账号，再管理额外目录。</p>}
+          {directories && linked && (
             <>
               <p>
                 添加后，CLI
@@ -103,6 +114,6 @@ export function Sources({ linked }: { linked: boolean }) {
           )}
         </>
       )}
-    </section>
+    </div>
   );
 }

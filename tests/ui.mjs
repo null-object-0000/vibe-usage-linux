@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+import path from "node:path";
+const b = await chromium.launch({
+  executablePath: process.env.CHROME_BIN || "/usr/bin/google-chrome",
+  chromiumSandbox: true,
+});
+try {
+  for (const colorScheme of ["light", "dark"])
+    for (const classic of [false, true])
+      for (const label of ["main", "settings"]) {
+        const p = await b.newPage({
+          viewport:
+            label === "main"
+              ? { width: 520, height: 606 }
+              : { width: 700, height: 460 },
+          colorScheme,
+        });
+        p.setDefaultTimeout(3000);
+        const errors = [];
+        p.on("pageerror", (e) => errors.push(e.message));
+        await p.route("**/*", (r) => {
+          const u = new URL(r.request().url());
+          return u.origin === "http://localhost"
+            ? r.fulfill({ path: path.resolve("dist", "." + u.pathname) })
+            : r.abort();
+        });
+        await p.addInitScript(
+          ({ label, classic }) => {
+            if (window.top !== window) return;
+            localStorage.setItem("classic", JSON.stringify(classic));
+            const now = Date.now();
+            const quota = (id, a, b) => ({
+              id,
+              source: "live",
+              fetchedAt: new Date().toISOString(),
+              meters: (b ? [a, b] : [a]).map((x, i) => ({
+                label: i ? "7d" : "5h",
+                utilization: 100 - x,
+                resetsAt: new Date(now + 3600000 * (i ? 40 : 3)).toISOString(),
+              })),
+            });
+            const products = ["cursor", "grok"].map((id) => ({
+              id,
+              detected: true,
+            }));
+            window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+              unregisterListener: () => {},
+            };
+            window.__TAURI_INTERNALS__ = {
+              metadata: { currentWebview: { label }, currentWindow: { label } },
+              transformCallback: () => 1,
+              invoke: async (cmd, { action } = {}) =>
+                cmd === "local_status"
+                  ? {
+                      at: new Date().toISOString(),
+                      windows: [
+                        {
+                          minutes: 300,
+                          remaining: 88,
+                          reset: now / 1000 + 7000,
+                        },
+                        {
+                          minutes: 10080,
+                          remaining: 21,
+                          reset: now / 1000 + 400000,
+                        },
+                      ],
+                    }
+                  : action === "status"
+                    ? {
+                        scope: "a",
+                        linked: true,
+                        history: [
+                          {
+                            result: "success",
+                            endedAt: new Date(now - 1560000).toISOString(),
+                          },
+                        ],
+                        products,
+                        claude: quota("claude", 64, 69),
+                      }
+                    : action === "quota"
+                      ? [quota("cursor", 59), quota("grok", 12)]
+                      : action === "sources"
+                        ? { supported: [], roots: {}, sources: [] }
+                        : action === "usage"
+                          ? {
+                              buckets: [
+                                1, 3, 1, 2, 4, 5, 1, 0, 0, 0, 0, 0, 0, 0, 1, 6,
+                                7, 1, 0, 1, 10, 9,
+                              ].map((v, i) => ({
+                                bucketStart: new Date(
+                                  now - 3600000 * (21 - i),
+                                ).toISOString(),
+                                estimatedCost: v * 0.89,
+                                source: "codex",
+                                model: "GPT",
+                                hostname: "laptop",
+                                project: "demo",
+                                inputTokens: v * 1398000,
+                                cachedInputTokens: v * 1300000,
+                              })),
+                              activity: {
+                                activeSeconds: 13320,
+                                workSeconds: 14000,
+                                series: [],
+                              },
+                            }
+                          : false,
+            };
+          },
+          { label, classic },
+        );
+        await p.goto("http://localhost/index.html");
+        await p.waitForSelector(label === "main" ? ".metrics" : ".pages");
+        await p.evaluate(() => document.fonts.ready);
+        if (process.env.SHOTS)
+          await p.screenshot({
+            path: path.join(
+              process.env.SHOTS,
+              [label, colorScheme, classic ? "classic" : "modern"].join("-") +
+                ".png",
+            ),
+          });
+        assert.ok(
+          await p.evaluate(() => document.body.scrollWidth <= innerWidth),
+        );
+        if (!classic && label === "main")
+          assert.ok(
+            await p.evaluate(
+              () => document.body.scrollHeight <= innerHeight + 1,
+            ),
+          );
+        if (label === "main") {
+          assert.equal(await p.locator(".brand svg").count(), 4);
+          await p.locator("#card-codex .brand").hover();
+          await p.waitForSelector("#card-codex .tooltip");
+          await p.locator("header b").hover();
+          await p.getByLabel("筛选与日期").click();
+          await p.getByLabel("开始日期").fill("2023-01-01");
+          assert.equal(await p.locator(".chip").count(), 0);
+          await p.getByText("应用", { exact: true }).click();
+          await p.waitForSelector(".chip");
+          await p.locator("#card-codex .brand").click();
+          await p.waitForSelector("#card-codex.chosen");
+          await p.locator("details summary").click();
+          assert.equal(await p.locator(".donut:visible").count(), 5);
+          if (!classic) {
+            await p.evaluate(async () => {
+              localStorage.setItem(
+                "skin",
+                JSON.stringify(await (await fetch("/minimal.html")).text()),
+              );
+            });
+            await p.reload();
+            await p
+              .frameLocator("iframe")
+              .locator("#cost-whole")
+              .waitFor({ state: "visible" });
+            assert.equal(
+              await p.locator("iframe").getAttribute("sandbox"),
+              "allow-scripts",
+            );
+          }
+        } else {
+          for (const title of [
+            "订阅配额",
+            "数据同步",
+            "外观",
+            "用量来源",
+            "数据目录",
+            "关于",
+            "通用",
+          ]) {
+            await p.getByRole("button", { name: title, exact: true }).click();
+            assert.equal(await p.locator("section:visible h2").count(), 1);
+          }
+        }
+        assert.deepEqual(errors, []);
+        console.log(label, colorScheme, classic ? "classic" : "modern", "OK");
+        await p.close();
+      }
+} finally {
+  await b.close();
+}

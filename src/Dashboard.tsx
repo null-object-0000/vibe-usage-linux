@@ -1,3 +1,4 @@
+import { Distribution } from "./Distribution";
 import { useState, useEffect } from "react";
 import {
   metrics,
@@ -30,7 +31,35 @@ function Chart({
     points.length === 1 ? 220 : (i * 440) / (points.length - 1),
     120 - (v[index] / (peak || 1)) * 107,
   ]);
-  const path = xy.map(([x, y], i) => (i ? "L" : "M") + x + " " + y).join(" ");
+  const path = xy
+    .map(([x, y], i) => {
+      if (!i) return "M" + x + " " + y;
+      const [a, b] = xy[i - 1],
+        dx = (x - a) / 3;
+      const slope = (j: number) => {
+        const l = xy[j - 1],
+          r = xy[j + 1];
+        if (!l || !r) return 0;
+        const left = xy[j][1] - l[1],
+          right = r[1] - xy[j][1];
+        return left * right > 0 ? (2 * left * right) / (left + right) / 3 : 0;
+      };
+      return (
+        "C" +
+        (a + dx) +
+        " " +
+        (b + slope(i - 1)) +
+        " " +
+        (x - dx) +
+        " " +
+        (y - slope(i)) +
+        " " +
+        x +
+        " " +
+        y
+      );
+    })
+    .join(" ");
   const i = Math.min(cursor ?? xy.length - 1, xy.length - 1);
   const label = (t: number) =>
     new Date(t).toLocaleString(
@@ -55,7 +84,7 @@ function Chart({
     >
       <small>
         {cursor === undefined
-          ? "峰值 " + format(peak, index)
+          ? format(peak, index)
           : stamp(points[i][0]) +
             " · " +
             format(points[i][1][index], index, true)}
@@ -67,7 +96,7 @@ function Chart({
             <stop offset="1" stopColor="currentColor" stopOpacity=".01" />
           </linearGradient>
         </defs>
-        {[13, 67, 120].map((y) => (
+        {[13, 120].map((y) => (
           <path
             key={y}
             d={"M0 " + y + "h440"}
@@ -96,13 +125,13 @@ function Chart({
               d={path}
               fill="none"
               stroke="currentColor"
-              strokeWidth="1.6"
+              strokeWidth="1.25"
               strokeLinejoin="round"
             />
             <path
               d={"M" + xy[i][0] + " 0V120"}
               stroke="currentColor"
-              opacity=".28"
+              opacity={cursor === undefined ? 0 : 0.28}
             />
             <circle cx={xy[i][0]} cy={xy[i][1]} r="3" fill="currentColor" />
           </>
@@ -111,16 +140,27 @@ function Chart({
       <div className="row">
         {[0, 0.33, 0.66, 1].map((p) => (
           <small key={p}>
-            {label(points[Math.round((points.length - 1) * p)][0])}
+            {p === 1 && Math.abs(points.at(-1)![0] - Date.now()) < 3600000
+              ? "现在"
+              : label(points[Math.round((points.length - 1) * p)][0])}
           </small>
         ))}
       </div>
     </div>
   );
 }
-const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
-  .toISOString()
-  .slice(0, 10);
+function Figure({ value }: { value: string }) {
+  const parts = /^(\$?)([0-9,]+)(.*)$/.exec(value);
+  return parts ? (
+    <>
+      <span>{parts[1]}</span>
+      {parts[2]}
+      <span>{parts[3]}</span>
+    </>
+  ) : (
+    <>{value}</>
+  );
+}
 export function Dashboard({
   skin,
   preview = false,
@@ -146,13 +186,20 @@ export function Dashboard({
   filters: Filters;
   change: (f: Filters) => void;
 }) {
+  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 10);
+  const [draft, edit] = useState([today, today]),
+    [dimension, choose] = useState<Dimension>("hostname");
   const [period, periodSet] = useState("24H"),
     [dates, setDates] = useState([today, today]),
     [filtering, toggle] = useState(false);
+  const [byCost, cost] = useState(true);
   const [native, restore] = useState(false);
   const [metric, select] = useState(0),
     [exact, setExact] = useState(false);
   const [report, save] = useState<{
+      fingerprint: string;
       data: Data;
       span: ReturnType<typeof range>;
     }>(),
@@ -161,10 +208,21 @@ export function Dashboard({
     let alive = true;
     fail("");
     try {
+      const fingerprint = JSON.stringify([period, dates, filters]);
       const span = range(period, dates, Date.now());
       call<Data>("usage", { ...span, filters })
         .then((data) => {
-          if (alive) save({ data, span });
+          if (alive)
+            save((prev) => {
+              if (
+                prev &&
+                prev.data.scope === data.scope &&
+                !data.activity &&
+                prev.fingerprint === fingerprint
+              )
+                data.activity = prev.data.activity;
+              return { data, span, fingerprint };
+            });
         })
         .catch((e) => {
           if (alive) fail(String(e));
@@ -216,61 +274,91 @@ export function Dashboard({
           <button
             aria-label="筛选与日期"
             aria-pressed={filtering}
-            onClick={() => toggle(!filtering)}
+            onClick={() => {
+              edit(dates);
+              toggle(!filtering);
+            }}
           >
-            ☰
+            <svg width="14" height="12" stroke="currentColor">
+              <path d="M1 3h12M3 6h8M5 9h4" />
+            </svg>
           </button>
         </nav>
       </div>
       {filtering && (
-        <div className="filters">
-          {(Object.keys(dimensions) as Dimension[]).map((d) => (
-            <select
-              key={d}
-              aria-label={dimensions[d]}
-              multiple={Array.isArray(filters[d])}
-              value={filters[d] || ""}
-              onChange={(e) =>
-                change({
-                  ...filters,
-                  [d]: e.target.multiple
-                    ? Array.from(
-                        e.target.selectedOptions,
-                        (o) => o.value,
-                      ).filter(Boolean)
-                    : e.target.value,
-                })
-              }
-            >
-              <option value="">全部{dimensions[d]}</option>
-              {[
-                ...new Set([
-                  ...[filters[d]].flat(),
-                  ...(data?.buckets.map((b) => b[d]) ?? []),
-                ]),
-              ]
-                .filter(Boolean)
-                .map((v) => (
-                  <option key={v} value={v}>
-                    {name(d, v!)}
-                  </option>
-                ))}
-            </select>
-          ))}
-          {dates.map((v, i) => (
-            <input
-              key={i}
-              aria-label={i ? "结束日期" : "开始日期"}
-              type="date"
-              value={v}
-              max={today}
-              onChange={(e) => {
-                setDates(dates.map((s, j) => (i === j ? e.target.value : s)));
-                periodSet("自定义");
-                save(undefined);
+        <div className="filter-panel">
+          <nav>
+            {(Object.keys(dimensions) as Dimension[]).map((d) => (
+              <button
+                key={d}
+                aria-pressed={d === dimension}
+                onClick={() => choose(d)}
+              >
+                {dimensions[d]}
+              </button>
+            ))}
+            <button onClick={() => change({})}>清空</button>
+          </nav>
+          <div className="options">
+            {Array.from(new Set(data?.buckets.map((b) => b[dimension])))
+              .filter(Boolean)
+              .sort()
+              .map((v) => {
+                const values = [filters[dimension] ?? ""]
+                  .flat()
+                  .filter(Boolean);
+                return (
+                  <label key={v}>
+                    <input
+                      type="checkbox"
+                      checked={values.includes(v)}
+                      onChange={(e) => {
+                        const next = e.target.checked
+                          ? [...values, v]
+                          : values.filter((x) => x !== v);
+                        change({
+                          ...filters,
+                          [dimension]: next.length > 1 ? next : next[0] || "",
+                        });
+                      }}
+                    />
+                    {name(dimension, v)}
+                  </label>
+                );
+              })}
+          </div>
+          <div className="date-row">
+            {draft.map((v, i) => (
+              <input
+                key={i}
+                aria-label={i ? "结束日期" : "开始日期"}
+                type="date"
+                min="2023-01-01"
+                max={today}
+                value={v}
+                onChange={(e) =>
+                  edit(draft.map((x, j) => (j === i ? e.target.value : x)))
+                }
+              />
+            ))}
+            <button
+              className="accent"
+              onClick={() => {
+                try {
+                  range("自定义", draft, Date.now());
+                  setDates([...draft]);
+                  periodSet("自定义");
+                  save(undefined);
+                  toggle(false);
+                  fail("");
+                } catch (e) {
+                  fail((e as Error).message);
+                }
               }}
-            />
-          ))}
+            >
+              应用
+            </button>
+          </div>
         </div>
       )}
       {(Object.values(filters).some(Boolean) || period === "自定义") && (
@@ -290,9 +378,13 @@ export function Dashboard({
           ×
         </button>
       )}
-      {error ? (
-        <p>{error}</p>
-      ) : stats && data ? (
+      {error && (
+        <p role="alert">
+          {error}
+          {stats ? " · 显示上次读取的数据" : ""}
+        </p>
+      )}
+      {stats && data ? (
         <>
           {skin && !native ? (
             <>
@@ -331,11 +423,16 @@ export function Dashboard({
                     onClick={() => {
                       setExact(metric === i && !exact);
                       select(i);
+                      if (i < 2) cost(i === 0);
                     }}
                   >
                     {m}
-                    <strong>
-                      {format(stats.totals[i], i, metric === i && exact)}
+                    <strong className={metric === i && exact ? "precise" : ""}>
+                      {metric === i && exact ? (
+                        format(stats.totals[i], i, true)
+                      ) : (
+                        <Figure value={format(stats.totals[i], i)} />
+                      )}
                     </strong>
                   </button>
                 ))}
@@ -361,44 +458,66 @@ export function Dashboard({
                 {data.activity.parallel?.toFixed(1) ?? "—"}
               </p>
             )}
-            <h3>Token 构成</h3>
-            {["输入（含缓存写入）", "输出", "推理", "缓存读取"].map((n, i) => (
-              <div className="row" key={n}>
-                {n}
-                <span>{format(stats.tokens[i], 1, true)}</span>
-              </div>
-            ))}
-            {[...stats.groups].map(([d, g]) => (
-              <div key={d}>
-                <h3>{dimensions[d]}分布 · Token</h3>
-                {[...g]
-                  .sort((a, b) => b[1] - a[1])
-                  .map(([v, n]) => (
-                    <button
-                      key={v}
-                      className="row line"
-                      onClick={() =>
-                        change({
-                          ...filters,
-                          [d]:
-                            d === "model"
-                              ? data.buckets
-                                  .filter((b) => name("model", b.model) === v)
-                                  .map((b) => b.model)
-                              : v,
-                        })
-                      }
-                    >
-                      <span>{name(d, v)}</span>
-                      {format(n, 1)}
-                    </button>
-                  ))}
-              </div>
-            ))}
+            <nav>
+              <button aria-pressed={!byCost} onClick={() => cost(false)}>
+                Token
+              </button>
+              <button aria-pressed={byCost} onClick={() => cost(true)}>
+                费用
+              </button>
+            </nav>
+            <div className="detail-grid">
+              {(
+                ["model", "tokens", "hostname", "source", "project"] as const
+              ).map((d) => {
+                if (d === "tokens")
+                  return (
+                    <Distribution
+                      key={d}
+                      title="Token 构成"
+                      rows={[
+                        "输入（含缓存写入）",
+                        "输出",
+                        "推理",
+                        "缓存读取",
+                      ].map((n, i) => [n, stats.tokens[i]])}
+                    />
+                  );
+                const rows = [...(byCost ? stats.costs : stats.groups).get(d)!];
+                const display = (id: string) =>
+                  d === "model" ? id : name(d, id);
+                return (
+                  <Distribution
+                    key={d}
+                    title={dimensions[d] + "分布"}
+                    cost={byCost}
+                    rows={rows.map(([id, n]) => [display(id), n])}
+                    select={(v) => {
+                      const ids =
+                        d === "model"
+                          ? [
+                              ...new Set(
+                                data.buckets
+                                  .filter((b) => name(d, b.model) === v)
+                                  .map((b) => b.model),
+                              ),
+                            ]
+                          : rows
+                              .filter(([id]) => display(id) === v)
+                              .map(([id]) => id);
+                      change({
+                        ...filters,
+                        [d]: ids.length === 1 ? ids[0] : ids,
+                      });
+                    }}
+                  />
+                );
+              })}
+            </div>
           </details>
         </>
       ) : (
-        <p>读取用量中…</p>
+        !error && <p>读取用量中…</p>
       )}
     </section>
   );

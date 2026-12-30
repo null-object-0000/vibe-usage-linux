@@ -1,4 +1,5 @@
 mod data;
+mod skin_file;
 use tauri::{menu::MenuBuilder, tray::TrayIconBuilder, AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
 
@@ -22,6 +23,55 @@ async fn desktop(
             }
             _ => Err("预览窗口只读".into()),
         };
+    }
+    match action.as_str() {
+        "chooseSkin" | "watchSkin" if window.label() == "settings" => {
+            if action == "chooseSkin" {
+                let (tx, rx) = std::sync::mpsc::channel();
+                app.run_on_main_thread(move || {
+                    let _ = tx.send(skin_file::choose(&window));
+                })
+                .map_err(|e| e.to_string())?;
+                tauri::async_runtime::spawn_blocking(move || rx.recv())
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map_err(|e| e.to_string())??;
+            }
+            return Ok(serde_json::json!(skin_file::read()?));
+        }
+        "settings" => {
+            open_settings(&app, payload.as_u64().filter(|x| *x < 7).unwrap_or(0))?;
+            return Ok(true.into());
+        }
+        "closeSettings" if window.label() == "settings" => {
+            window.close().map_err(|e| e.to_string())?;
+            show(&app);
+            return Ok(true.into());
+        }
+        "dock" => {
+            app.get_webview_window("main")
+                .ok_or("找不到面板")?
+                .set_skip_taskbar(payload == false)
+                .map_err(|e| e.to_string())?;
+            return Ok(true.into());
+        }
+        "fit" if window.label() == "main" => {
+            let height = payload["height"].as_u64().unwrap_or(606).clamp(320, 1600);
+            let width = payload["width"].as_u64().unwrap_or(520).clamp(420, 1200);
+            window
+                .set_size(tauri::LogicalSize::new(width as f64, height as f64))
+                .map_err(|e| e.to_string())?;
+            return Ok(true.into());
+        }
+        "drag" => {
+            window.start_dragging().map_err(|e| e.to_string())?;
+            return Ok(true.into());
+        }
+        "hide" => {
+            window.hide().map_err(|e| e.to_string())?;
+            return Ok(true.into());
+        }
+        _ => (),
     }
     if action == "preview" {
         *PREVIEW.lock().unwrap() = Some(payload);
@@ -82,6 +132,27 @@ fn autostart(app: AppHandle, enabled: Option<bool>) -> Result<bool, String> {
     manager.is_enabled().map_err(|e| e.to_string())
 }
 
+fn open_settings(app: &AppHandle, page: u64) -> Result<(), String> {
+    use tauri::Emitter;
+    if let Some(view) = app.get_webview_window("settings") {
+        view.unminimize().map_err(|e| e.to_string())?;
+        view.set_focus().map_err(|e| e.to_string())?;
+        view.emit("settings-page", page)
+            .map_err(|e| e.to_string())?;
+    } else {
+        tauri::WebviewWindowBuilder::new(
+            app,
+            "settings",
+            tauri::WebviewUrl::App(format!("index.html?settings#{page}").into()),
+        )
+        .title("Vibe Usage · 设置")
+        .inner_size(700., 460.)
+        .min_inner_size(540., 400.)
+        .build()
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
 fn show(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -100,11 +171,13 @@ fn main() {
         )
         .invoke_handler(tauri::generate_handler![desktop, local_status, autostart])
         .setup(|app| {
-            runtime::start();
+            runtime::start(app.handle().clone());
             let menu = MenuBuilder::new(app)
                 .text("show", "打开用量面板")
                 .separator()
                 .text("sync", "立即同步")
+                .text("settings", "设置…")
+                .text("native", "恢复原生面板")
                 .text("quit", "退出 Vibe Usage Linux")
                 .build()?;
             TrayIconBuilder::with_id("main")
@@ -112,6 +185,14 @@ fn main() {
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "show" => show(app),
+                    "settings" => {
+                        let _ = open_settings(app, 0);
+                    }
+                    "native" => {
+                        use tauri::Emitter;
+                        let _ = app.emit("native", ());
+                        show(app);
+                    }
                     "sync" => {
                         show(app);
                         use tauri::Emitter;
@@ -131,6 +212,9 @@ fn main() {
                 if matches!(event, tauri::WindowEvent::Destroyed) {
                     *PREVIEW.lock().unwrap() = None
                 }
+                return;
+            }
+            if window.label() != "main" {
                 return;
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

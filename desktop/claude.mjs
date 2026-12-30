@@ -17,11 +17,18 @@ export function parseReply(reply, plan) {
     },
   });
   if (!quota) return null;
-  const label = reply.subscription_type || plan;
+  const value = reply.subscription_type || plan;
+  const label = typeof value === "string" ? value.trim().toLowerCase() : "";
+  const display =
+    label === "max" && plan?.toLowerCase?.().trim() === "claude ultra"
+      ? "Ultra"
+      : label === "claude ultra"
+        ? "Ultra"
+        : label.charAt(0).toUpperCase() + label.slice(1);
   return {
     ...quota,
     source: "live",
-    planLabel: typeof label === "string" ? label : undefined,
+    planLabel: display || undefined,
   };
 }
 export async function liveClaude() {

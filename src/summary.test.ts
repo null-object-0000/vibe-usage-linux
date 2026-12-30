@@ -76,3 +76,14 @@ it("groups 90 calendar days into weeks anchored at the last day", () => {
   expect(report.points).toHaveLength(13);
   expect(report.points.at(-1)?.[1][1]).toBe(64);
 });
+it("supports multi-year windows from 2023 and rejects invalid dates", () => {
+  const now = new Date(2026, 11, 30).getTime();
+  const span = range("自定义", ["2023-01-01", "2025-12-31"], now);
+  expect(span.from).toBe(new Date(2023, 0, 1).getTime());
+  expect(span.to + 1).toBe(new Date(2026, 0, 1).getTime());
+  expect(
+    summarize({ buckets: [], activity: null }, {}, span).points,
+  ).toHaveLength(157);
+  for (const date of ["2022-12-31", "2024-02-31", "2027-01-01", ""])
+    expect(() => range("自定义", [date, date], now)).toThrow();
+});

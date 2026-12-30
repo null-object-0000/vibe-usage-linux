@@ -1,0 +1,545 @@
+@font-face {
+  font-family: Schibsted;
+  src: url("/fonts/SchibstedGrotesk-Regular.ttf");
+}
+@font-face {
+  font-family: Schibsted;
+  src: url("/fonts/SchibstedGrotesk-Medium.ttf");
+  font-weight: 500;
+}
+@font-face {
+  font-family: Schibsted;
+  src: url("/fonts/SchibstedGrotesk-SemiBold.ttf");
+  font-weight: 600 800;
+}
+@font-face {
+  font-family: Jet;
+  src: url("/fonts/JetBrainsMono-Light.ttf");
+  font-weight: 300;
+}
+@font-face {
+  font-family: Jet;
+  src: url("/fonts/JetBrainsMono-Regular.ttf");
+}
+:root {
+  font-family: Schibsted, system-ui, sans-serif;
+  --accent: #1767c9;
+  --bg: #e4e6e9;
+  --ink: #171b1e;
+  --card: #eff1f3;
+  --top: #f4f5f7;
+  --graph: #2c3136;
+}
+:root[data-theme="dark"] {
+  --bg: #131619;
+  --ink: #e7ebee;
+  --card: #181b1f;
+  --top: #1e2227;
+  --graph: #ede9e1;
+  --sub: #a1a5a9;
+  --line: #323639;
+  --pill: #303538;
+  --accent: #77baff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #131619;
+    --ink: #e7ebee;
+    --card: #181b1f;
+    --top: #1e2227;
+    --graph: #ede9e1;
+    --sub: #a1a5a9;
+    --line: #323639;
+    --pill: #303538;
+    --accent: #77baff;
+  }
+}
+* {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+}
+.panel {
+  padding: 0 12px 38px;
+  max-width: none;
+}
+.panel header {
+  height: 44px;
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: var(--bg);
+  padding: 0 8px 0 16px;
+  user-select: none;
+}
+.panel header .hide {
+  position: absolute;
+  right: -9px;
+  width: 18px;
+  opacity: 0;
+  padding: 0;
+}
+.panel header:hover .hide,
+.panel header .hide:focus-visible {
+  opacity: 1;
+  width: 18px;
+}
+.panel section {
+  padding: 16px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, var(--top), var(--card));
+  box-shadow:
+    inset 0 1px #8882,
+    0 1px 4px #0001;
+}
+.panel section > .row:first-child {
+  height: 20px;
+  margin-bottom: 13px;
+}
+.panel nav button {
+  padding: 3px 8px;
+}
+.panel footer {
+  height: 37px;
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: var(--bg);
+  padding-right: 20px;
+  z-index: 5;
+}
+footer button {
+  font:
+    11px Jet,
+    system-ui;
+}
+footer button + button {
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  padding-left: 13px;
+}
+.provider {
+  position: relative;
+  padding: 4px 0;
+}
+.brand {
+  position: relative;
+  gap: 9px;
+  font-weight: 500;
+}
+.brand i {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  border-radius: 7px;
+}
+.badge {
+  position: absolute;
+  top: -2px;
+  left: 19px;
+  color: #241f15;
+  background: #d9bf84;
+  border-radius: 50%;
+  font: 10px/11px Jet;
+  text-align: center;
+  width: 11px;
+}
+.provider .meters {
+  background: none;
+  gap: 25px;
+  padding: 0;
+  color: var(--ink);
+  font:
+    13px Jet,
+    monospace;
+}
+.meter {
+  position: relative;
+}
+.meter small {
+  font: 11px Jet;
+}
+.bar {
+  margin-top: 6px;
+  background: var(--line);
+}
+.bar span {
+  background: linear-gradient(90deg, #8889, #bdbab7);
+}
+.marker {
+  position: absolute;
+  bottom: 6px;
+  border-top: 4px solid var(--sub);
+  border-inline: 2.5px solid transparent;
+  transform: translateX(-50%);
+}
+.provider.chosen .brand,
+.provider.chosen .meters {
+  color: var(--accent);
+}
+.chosen .bar span {
+  background: var(--accent);
+}
+.tooltip {
+  display: none;
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 7;
+  width: 280px;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  box-shadow: 0 4px 25px #0003;
+  border-radius: 10px;
+}
+.provider:hover .tooltip,
+.provider:focus-within .tooltip,
+.tooltip.pinned {
+  display: block;
+}
+.expand {
+  position: absolute;
+  right: -14px;
+  top: 5px;
+  padding: 2px;
+  opacity: 0;
+}
+.provider:hover .expand,
+.expand:focus {
+  opacity: 1;
+}
+.classic .tooltip {
+  position: static;
+  width: auto;
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  background: none;
+}
+.classic .marker {
+  display: none;
+}
+.tabs button {
+  padding: 3px !important;
+}
+.tabs i {
+  background: none;
+}
+.panel:not(.classic) .metrics {
+  padding-bottom: 8px;
+  margin: 14px 0 5px;
+}
+.metrics strong {
+  font: 300 clamp(20px, 5.75vw, 30px)/1.1 Jet;
+  letter-spacing: -2px;
+  white-space: nowrap;
+}
+.metrics strong span {
+  font-size: 52%;
+  letter-spacing: -1px;
+  color: var(--sub);
+}
+.metrics strong.precise {
+  font-size: 13px;
+  white-space: normal;
+  letter-spacing: 0;
+}
+.panel:not(.classic) .metrics button[aria-pressed="true"] {
+  box-shadow: none;
+  position: relative;
+  padding-bottom: 0;
+  margin: 0;
+}
+.panel:not(.classic) .metrics button[aria-pressed="true"]:after {
+  content: "";
+  position: absolute;
+  bottom: -9px;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--ink);
+}
+.chart svg {
+  height: 125px;
+  color: var(--graph);
+}
+.chart small {
+  font: 11px Jet;
+}
+.chart > small {
+  top: 3px;
+  background: transparent;
+}
+.chart .row {
+  margin-top: -7px;
+}
+.panel summary {
+  padding: 17px 0 2px;
+}
+.filter-panel {
+  padding: 10px;
+  background: var(--bg);
+  border-radius: 8px;
+}
+.options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-height: 150px;
+  overflow: auto;
+  padding: 8px 0;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+.date-row {
+  display: flex;
+  gap: 5px;
+}
+.date-row input {
+  flex: 1;
+}
+.settings {
+  padding: 0 20px 15px;
+}
+.pages {
+  margin-bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.pages-content > section {
+  display: none;
+}
+.page-0 > section:nth-child(1),
+.page-1 > section:nth-child(2),
+.page-2 > section:nth-child(3),
+.page-3 > section:nth-child(4),
+.page-4 > section:nth-child(5),
+.page-5 > section:nth-child(6) {
+  display: block;
+}
+.settings input[type="password"],
+.settings input[type="text"] {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 6px;
+  border-radius: 6px;
+}
+.settings input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+.settings .setting {
+  min-height: 42px;
+}
+.settings .setting label {
+  flex: 1;
+}
+.settings .setting i {
+  background: none;
+}
+@media (max-width: 470px) {
+  .panel section {
+    padding: 12px;
+  }
+  .panel nav button {
+    padding: 3px 5px;
+  }
+  .provider .meters {
+    gap: 12px;
+  }
+}
+.settings {
+  padding: 0;
+  max-width: none;
+  display: grid;
+  grid-template-columns: 180px 1fr;
+  grid-template-rows: 48px auto 1fr;
+  height: 100vh;
+  overflow: hidden;
+}
+.settings.classic {
+  grid-template-columns: 168px 1fr;
+}
+.settings header {
+  grid-column: 1/3;
+  padding: 0 18px;
+}
+.settings .pages {
+  grid-row: 2/4;
+  grid-column: 1;
+  align-self: stretch;
+  border-right: 1px solid var(--line);
+  margin: 0;
+  padding: 4px 12px;
+  flex-flow: column;
+  align-items: stretch;
+}
+.settings .pages button {
+  font-size: 13px;
+  gap: 9px;
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+.settings .pages span {
+  font: 16px Jet;
+  text-align: center;
+  width: 19px;
+}
+.settings .error,
+.settings > p {
+  grid-column: 2;
+  grid-row: 2;
+}
+.pages-content {
+  grid-column: 2;
+  grid-row: 3;
+  overflow: auto;
+  min-width: 0;
+  padding: 0 12px 12px;
+}
+.page-6 > section:nth-child(7) {
+  display: block;
+}
+.settings .pages-content > section {
+  padding: 16px;
+}
+.settings .pages-content h2 {
+  color: var(--ink);
+  font-size: 15px;
+  padding-bottom: 10px;
+}
+.settings .pages-content label.row + label.row {
+  border-top: 1px solid var(--line);
+}
+.panel:not(.classic) .provider {
+  padding: 3px 0;
+}
+.panel > section:last-of-type {
+  margin-bottom: 0;
+}
+.panel:not(.classic) .metrics {
+  padding-bottom: 6px;
+}
+.panel:not(.classic) .metrics button[aria-pressed="true"]:after {
+  bottom: -7px;
+}
+.panel {
+  padding-bottom: 37px;
+}
+@media (max-width: 615px) {
+  .settings {
+    grid-template-columns: 128px 1fr;
+  }
+}
+.panel {
+  padding-bottom: 36px;
+}
+.detail-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px 0;
+}
+.distribution {
+  min-width: 0;
+  border-top: 1px solid var(--line);
+}
+.distribution:nth-child(odd) {
+  padding-right: 16px;
+  border-right: 1px solid var(--line);
+}
+.distribution:nth-child(even) {
+  padding-left: 16px;
+}
+.donut {
+  width: 110px;
+  height: 110px;
+  border-radius: 50%;
+  padding: 9px;
+  margin: 15px auto;
+}
+.donut div {
+  border-radius: 50%;
+  background: var(--card);
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  font: 14px Jet;
+}
+.distribution button:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.distribution button small {
+  margin-left: auto;
+  font: 11px Jet;
+}
+.distribution button span:first-child {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.tray-demo {
+  margin: 6px 0 12px;
+  background: linear-gradient(140deg, #354967, #a18083);
+  border-radius: 9px;
+  height: 72px;
+  color: white;
+  text-align: right;
+  padding: 9px 16px;
+  font-size: 12px;
+}
+.settings label.row input[type="checkbox"] {
+  appearance: none;
+  width: 28px;
+  height: 16px;
+  border-radius: 20px;
+  background: var(--line);
+  position: relative;
+  transition: background 0.18s;
+}
+.settings label.row input[type="checkbox"]:checked {
+  background: #3685eb;
+}
+.settings label.row input[type="checkbox"]:before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 3px #0003;
+  transition: transform 0.18s;
+}
+.settings label.row input[type="checkbox"]:checked:before {
+  transform: translateX(12px);
+}
+
+.sign-in {
+  min-height: 148px;
+  padding-top: 14px;
+}
+.sign-in b {
+  font: 500 22px Jet;
+}
+.sign-in .accent {
+  background: var(--ink);
+  color: var(--bg);
+  padding: 5px 14px;
+  border-radius: 18px;
+}
+.panel:not(.classic) .bar span {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--graph) 50%, transparent),
+    var(--graph)
+  );
+}
+
+.badge.muted {
+  background: var(--sub);
+  color: var(--bg);
+}

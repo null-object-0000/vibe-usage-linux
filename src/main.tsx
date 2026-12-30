@@ -8,19 +8,62 @@ import { Dashboard } from "./Dashboard";
 import { call, stamp, names, preference, type Status, type Quota } from "./api";
 import type { Filters } from "./summary";
 import "./style.css";
+import "./panel.css";
+import { glyphs } from "./glyphs";
+import { Library } from "./Library";
 import { example } from "./Skin";
 
+const settingWindow = getCurrentWebviewWindow().label === "settings";
+const pages = [
+  "通用",
+  "外观",
+  "订阅配额",
+  "用量来源",
+  "数据同步",
+  "关于",
+  "数据目录",
+];
+function Logo({ id }: { id: string }) {
+  return (
+    <i title={names[id]}>
+      <svg
+        width="17"
+        height="17"
+        viewBox="0 0 24 24"
+        fill="currentColor"
+        fillRule="evenodd"
+        aria-hidden="true"
+      >
+        {glyphs[id]?.map((d, i) => (
+          <path key={i} d={d} />
+        ))}
+      </svg>
+    </i>
+  );
+}
+function relative(value: string) {
+  const minutes = Math.floor((Date.now() - Date.parse(value)) / 60000);
+  return minutes < 1
+    ? "刚刚"
+    : minutes < 60
+      ? minutes + " 分钟前"
+      : minutes < 1440
+        ? Math.floor(minutes / 60) + " 小时前"
+        : stamp(value);
+}
 type Snapshot = {
   at: string;
   windows: { remaining: number; minutes: number; reset: number }[];
 };
 function Meter({
+  active,
   id,
   q,
   choose,
   used,
 }: {
   id: string;
+  active: boolean;
   q?: Quota;
   choose: () => void;
   used: boolean;
@@ -33,26 +76,64 @@ function Meter({
   const at = q?.dataAsOf || q?.fetchedAt;
   const stale = at && Date.now() - Date.parse(at) > 86400000;
   const [expanded, set] = useState(false);
+  const high = q?.meters.some(
+    (m) =>
+      m.utilization >= 80 &&
+      (!m.resetsAt || Date.parse(m.resetsAt) > Date.now()),
+  );
+  const badge = q?.pauseReason
+    ? "暂停读取"
+    : stale
+      ? "数据已过期"
+      : high
+        ? "额度即将用完"
+        : q?.source === "local"
+          ? "本地快照"
+          : "";
   const info = q?.pauseReason
     ? "网络条件不满足，已暂停"
     : q?.message || "暂无可用记录";
   return (
-    <div id={"card-" + id} className="provider">
+    <div
+      onMouseLeave={() => set(false)}
+      id={"card-" + id}
+      className={"provider" + (active ? " chosen" : "")}
+    >
       <div className="row">
         <button className="brand" onClick={choose} title={"筛选 " + names[id]}>
-          <i>{names[id].slice(0, 1)}</i>
+          <Logo id={id} />
           {names[id]}
-          {q?.source === "local" && <small title="本地快照">◷</small>}
+          {badge && (
+            <small className={"badge" + (!high ? " muted" : "")} title={badge}>
+              {q?.pauseReason ? "Ⅱ" : high ? "!" : "◷"}
+            </small>
+          )}
         </button>
         <button
           className="meters"
-          onClick={() => set(!expanded)}
+          onClick={choose}
+          aria-pressed={active}
           title={at ? "读取时间 " + stamp(at) : info}
         >
           {q?.meters.length ? (
             q.meters.slice(0, 2).map((m, i) => {
               const expired =
                 stale || (!!m.resetsAt && Date.parse(m.resetsAt) <= Date.now());
+              const seconds =
+                m.windowSeconds ||
+                (
+                  { "5h": 18000, "7d": 604800, "1d": 86400 } as Record<
+                    string,
+                    number
+                  >
+                )[m.label];
+              const remaining =
+                seconds && m.resetsAt
+                  ? (Date.parse(m.resetsAt) - Date.now()) / seconds / 10
+                  : NaN;
+              const expected = Number.isFinite(remaining)
+                ? Math.min(100, Math.max(0, used ? 100 - remaining : remaining))
+                : undefined;
               const left = Math.min(
                 100,
                 Math.max(0, used ? m.utilization : 100 - m.utilization),
@@ -66,6 +147,9 @@ function Meter({
                   <span className="bar">
                     <span style={{ width: (expired ? 0 : left) + "%" }} />
                   </span>
+                  {!expired && expected !== undefined && (
+                    <span className="marker" style={{ left: expected + "%" }} />
+                  )}
                 </span>
               );
             })
@@ -74,7 +158,14 @@ function Meter({
           )}
         </button>
       </div>
-      {expanded && (
+      <button
+        className="expand"
+        aria-label="额度详情"
+        onClick={() => set(!expanded)}
+      >
+        ›
+      </button>
+      <div className={"tooltip" + (expanded ? " pinned" : "")}>
         <p>
           {q?.planLabel} {at && stamp(at)}{" "}
           {q?.source === "local" ? "本地快照" : ""}{" "}
@@ -87,17 +178,52 @@ function Meter({
               <span>{m.resetsAt && stamp(m.resetsAt) + " 重置"}</span>
             </span>
           ))}
+          {q?.extraUsage?.enabled && (
+            <span className="row">
+              按量付费
+              <span>
+                {q.extraUsage.spend.toFixed(2)}
+                {q.extraUsage.limit > 0
+                  ? " / " + q.extraUsage.limit.toFixed(2)
+                  : ""}
+              </span>
+            </span>
+          )}
+          {high && !stale && <span className="row">额度即将用完</span>}
           {q?.meters.length ? q.message : info}
         </p>
-      )}
+      </div>
     </div>
   );
+}
+function Notices() {
+  const [text, set] = useState("");
+  useEffect(() => {
+    Promise.all(
+      ["VibeCafe-LICENSE.txt", "ThirdPartyNotices.txt"].map(async (name) =>
+        (await fetch("/" + name)).text(),
+      ),
+    )
+      .then((v) => set(v.join("\n")))
+      .catch(() => set("许可文件读取失败"));
+  }, []);
+  return <pre>{text}</pre>;
 }
 function App() {
   const [status, setStatus] = useState<Status>(),
     [quotas, setQuotas] = useState<Record<string, Quota>>({});
-  const [settings, setSettings] = useState(false),
-    [auto, setAuto] = useState<boolean>(),
+  const settings = settingWindow;
+  const [page, navigate] = useState(Number(location.hash.slice(1)) || 0);
+  const [dock, setDock] = useState(() => preference("dock", true));
+  const [region, setRegion] = useState("bigmodel"),
+    [key, setKey] = useState("");
+  const [reset, askReset] = useState(false);
+  function setSettings(open: boolean, index = 0) {
+    if (open && settings) navigate(index);
+    else if (open) void call("settings", index).catch((e) => fail(String(e)));
+    else if (settings) void call("closeSettings");
+  }
+  const [auto, setAuto] = useState<boolean>(),
     [theme, setTheme] = useState(() => preference("theme", "system"));
   const [order, reorder] = useState<string[]>(() =>
     preference("order", Object.keys(names)),
@@ -123,10 +249,17 @@ function App() {
   const [live, setLive] = useState(() => preference("live", false));
   const [tray, setTray] = useState(() => preference("tray", [false, false]));
   const [used, setUsed] = useState(() => preference("used", false));
+  const account = useRef("");
   const linkedRef = useRef(false);
   const seq = useRef(0);
   const enabled = (id: string, s = status) =>
-    choices[id] ?? (id === "codex" || (id === "claude" && !!s?.claude));
+    choices[id] ??
+    (id === "codex"
+      ? !!quotas.codex
+      : id === "claude"
+        ? !!s?.claude
+        : id !== "antigravity" &&
+          !!s?.products.find((p) => p.id === id)?.detected);
   const selected = order.filter((id) => enabled(id));
   async function load(only?: string) {
     const n = ++seq.current;
@@ -135,6 +268,12 @@ function App() {
       invoke<Snapshot | null>("local_status"),
     ]);
     if (n !== seq.current) return;
+    if (account.current && account.current !== s.scope) {
+      change({});
+      setQuotas({});
+      show("");
+    }
+    account.current = s.scope;
     linkedRef.current = s.linked;
     setStatus(s);
     const local: Record<string, Quota> = {};
@@ -151,6 +290,11 @@ function App() {
         })),
       };
     if (s.claude) local.claude = s.claude;
+    if (!s.linked && !settings) void call("title", "");
+    if (settings && page !== 1) {
+      setQuotas(local);
+      return;
+    }
     if (!only)
       setQuotas((prev) => ({
         ...prev,
@@ -161,7 +305,10 @@ function App() {
     await Promise.all(
       ["codex", "claude"].map(async (id) => {
         if (only && id !== only) return;
-        if (!(id === "codex" ? live : claudeLive) || !enabled(id, s)) {
+        if (
+          !(id === "codex" ? live : claudeLive) ||
+          !(choices[id] ?? !!local[id])
+        ) {
           if (only === id) setQuotas((prev) => ({ ...prev, [id]: local[id] }));
           return;
         }
@@ -203,6 +350,14 @@ function App() {
         await load(typeof payload === "string" ? payload : undefined);
         return;
       }
+      if (action === "reset" || action === "credential") {
+        await call(action, payload);
+        setKey("");
+        askReset(false);
+        await load();
+        localStorage.setItem("reload", String(Date.now()));
+        return;
+      }
       if (action === "login") login(await call("login", payload));
       else if (action === "doctor")
         show(JSON.stringify(await call("doctor"), null, 2));
@@ -226,11 +381,19 @@ function App() {
     } catch (e) {
       fail(String(e));
     } finally {
+      if (
+        settings &&
+        ["auto", "takeover", "restore", "sync", "check", "cursor"].includes(
+          action,
+        )
+      )
+        localStorage.setItem("reload", String(Date.now()));
       setBusy("");
     }
   }
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    if (!settings) return;
     for (const [key, v] of Object.entries({
       theme,
       order,
@@ -245,6 +408,7 @@ function App() {
       localStorage.setItem(key, JSON.stringify(v));
   }, [theme, order, choices, classic, live, claudeLive, skin, tray, used]);
   useEffect(() => {
+    if (!settings) void call("dock", preference("dock", true)).catch(() => {});
     invoke<boolean>("autostart")
       .then(setAuto)
       .catch(() => fail("无法读取自启设置"));
@@ -256,15 +420,31 @@ function App() {
       bump((x) => x + 1);
       update();
     }, 300000);
+    const synced = listen("synced", () => {
+      bump((x) => x + 1);
+      update();
+    });
+    const native = listen("native", () => {
+      setSkin("");
+      localStorage.removeItem("skin");
+    });
+    const hide = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !settings) void call("hide");
+    };
+    window.addEventListener("keydown", hide);
     const unlisten = listen("sync", () => {
+      if (settings) return;
       if (linkedRef.current) void act("sync");
       else setSettings(false);
     });
     return () => {
       clearInterval(timer);
+      void synced.then((f) => f());
+      window.removeEventListener("keydown", hide);
+      void native.then((f) => f());
       void unlisten.then((f) => f());
     };
-  }, [choices, live, claudeLive]);
+  }, [choices, live, claudeLive, page]);
   useEffect(() => {
     if (!ticket) return;
     let alive = true;
@@ -276,6 +456,7 @@ function App() {
         if (ok) {
           login(undefined);
           await load();
+          localStorage.setItem("reload", String(Date.now()));
           void act("sync");
         } else timer = window.setTimeout(poll, ticket!.interval * 1000);
       } catch (e) {
@@ -291,6 +472,78 @@ function App() {
       clearTimeout(timer);
     };
   }, [ticket]);
+  useEffect(() => {
+    if (settings) return;
+    function read() {
+      setTheme(preference("theme", "system"));
+      style(preference("classic", false));
+      setLive(preference("live", false));
+      setClaudeLive(preference("claudeLive", false));
+      setSkin(preference("skin", ""));
+      setTray(preference("tray", [false, false]));
+      setUsed(preference("used", false));
+      reorder(preference("order", Object.keys(names)));
+      pick(preference("choices", {}));
+    }
+    let timer = 0;
+    const refresh = (e: StorageEvent) => {
+      if (
+        !e.key ||
+        ![
+          "theme",
+          "order",
+          "choices",
+          "classic",
+          "live",
+          "claudeLive",
+          "skin",
+          "tray",
+          "used",
+          "reload",
+        ].includes(e.key)
+      )
+        return;
+      clearTimeout(timer);
+      timer = window.setTimeout(read, 80);
+    };
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener("storage", refresh);
+      clearTimeout(timer);
+    };
+  }, []);
+  useEffect(() => {
+    if (!settings) return;
+    const off = listen<number>("settings-page", (e) => navigate(e.payload));
+    return () => {
+      void off.then((f) => f());
+    };
+  }, []);
+  useEffect(() => {
+    if (settings && status) setRegion(status.region || "bigmodel");
+  }, [status?.region]);
+  const ready = !!status;
+  useEffect(() => {
+    if (!ready || settings) return;
+    const root = document.querySelector("main")!;
+    let t = 0;
+    const observer = new ResizeObserver(() => {
+      clearTimeout(t);
+      t = window.setTimeout(() => {
+        const height = Math.min(
+          screen.availHeight - 48,
+          Math.ceil(root.getBoundingClientRect().height),
+        );
+        if (height > 0 && Math.abs(height - innerHeight) > 1)
+          void call("fit", { height, width: innerWidth }).catch(() => {});
+      }, 130);
+    });
+    observer.observe(root);
+    return () => {
+      observer.disconnect();
+      clearTimeout(t);
+    };
+  }, [ready]);
   const last = status?.history.at(-1);
   const sync = status?.external
     ? "CLI 服务"
@@ -304,14 +557,37 @@ function App() {
     </>
   );
   return (
-    <main className={classic ? "classic" : ""}>
-      <header className="row">
+    <main
+      className={
+        (classic ? "classic " : "") + (settings ? "settings" : "panel")
+      }
+    >
+      <header
+        className="row"
+        onMouseDown={(e) => {
+          if (
+            !settings &&
+            e.button === 0 &&
+            !(e.target as Element).closest("button")
+          )
+            void call("drag");
+        }}
+      >
         <b>Vibe Usage</b>
         <nav>
           {!settings && buttons}
           <button onClick={() => setSettings(!settings)}>
-            {settings ? "返回面板" : "设置"}
+            {settings ? "完成" : "设置"}
           </button>
+          {!settings && (
+            <button
+              className="hide"
+              title="隐藏面板 (Esc)"
+              onClick={() => call("hide")}
+            >
+              ×
+            </button>
+          )}
         </nav>
       </header>
       {error && (
@@ -324,269 +600,396 @@ function App() {
         <p>正在准备内置 CLI…</p>
       ) : settings ? (
         <>
-          <section>
-            <h2>通用</h2>
-            <label className="row">
-              登录桌面后在托盘启动
-              <input
-                type="checkbox"
-                checked={!!auto}
-                disabled={auto === undefined}
-                onChange={(e) => act("startup", e.target.checked)}
-              />
-            </label>
-            <label className="row">
-              外观
-              <select value={theme} onChange={(e) => setTheme(e.target.value)}>
-                <option value="system">跟随系统</option>
-                <option value="light">浅色</option>
-                <option value="dark">深色</option>
-              </select>
-            </label>
-            <label className="row">
-              经典卡片布局
-              <input
-                type="checkbox"
-                checked={classic}
-                onChange={(e) => style(e.target.checked)}
-              />
-            </label>
-            {["托盘显示费用", "托盘显示 Token"].map((name, i) => (
-              <label className="row" key={name}>
-                {name}
-                <input
-                  type="checkbox"
-                  checked={tray[i]}
-                  onChange={(e) =>
-                    setTray(
-                      tray.map((x, j) => (i === j ? e.target.checked : x)),
-                    )
-                  }
-                />
-              </label>
-            ))}
-          </section>
-          <section>
-            <h2>自定义网页皮肤</h2>
-            <p>
-              仅导入信任的单文件
-              HTML。皮肤能读取用量和订阅额度，不能直接执行桌面命令。
-            </p>
-            <input
-              type="file"
-              accept=".html,.htm"
-              onChange={async (e) => {
-                const f = e.target.files?.[0];
-                if (!f) return;
-                if (f.size > 262144) return fail("皮肤不得超过 256 KiB");
-                edit(await f.text());
-              }}
-            />
-            <textarea
-              aria-label="皮肤 HTML"
-              value={draft}
-              maxLength={262144}
-              onChange={(e) => edit(e.target.value)}
-              placeholder="粘贴 HTML 或载入示例"
-            />
-            <button onClick={() => edit(example)}>载入示例</button>
-            <button
-              disabled={!draft.trim()}
-              onClick={() =>
-                act("preview", {
-                  html: draft,
-                  quotas: selected.map((id) => quotas[id]).filter(Boolean),
-                })
-              }
-            >
-              独立预览
-            </button>
-            <button
-              className="accent"
-              disabled={!draft.trim()}
-              onClick={() => {
-                setSkin(draft);
-                setSettings(false);
-              }}
-            >
-              应用皮肤
-            </button>
-            <button
-              onClick={() => {
-                setSkin("");
-                edit("");
-              }}
-            >
-              恢复原生面板
-            </button>
-          </section>
-          <section>
-            <h2>订阅配额</h2>
-            <p>
-              启用后每 5 分钟读取。Codex 和 Claude
-              默认使用本机记录，其他产品由官方 CLI 查询。
-            </p>
-            <label className="row">
-              显示已用比例
-              <input
-                type="checkbox"
-                checked={used}
-                onChange={(e) => setUsed(e.target.checked)}
-              />
-            </label>
-            <label className="row">
-              通过本机 Codex 实时查询，失败时回退快照
-              <input
-                type="checkbox"
-                checked={live}
-                onChange={(e) => setLive(e.target.checked)}
-              />
-            </label>
-            <label className="row">
-              通过 Claude Code 实时查询，失败时回退快照
-              <input
-                type="checkbox"
-                checked={claudeLive}
-                onChange={(e) => {
-                  setClaudeLive(e.target.checked);
-                  if (e.target.checked) pick({ ...choices, claude: true });
-                }}
-              />
-            </label>
-            {order.map((id, i) => (
-              <div key={id} className="row setting">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={enabled(id)}
-                    onChange={(e) =>
-                      pick({ ...choices, [id]: e.target.checked })
-                    }
-                  />
-                  {names[id]}
-                </label>
-                <small>
-                  {(
-                    id === "claude"
-                      ? status.hasClaude
-                      : id === "codex"
-                        ? quotas.codex
-                        : status.products.find((x) => x.id === id)?.detected
-                  )
-                    ? "已检测"
-                    : ""}
-                </small>
-                {id === "cursor" && (
-                  <button onClick={() => act("cursor")}>登录</button>
-                )}
-                <nav>
-                  {[-1, 1].map((step) => (
-                    <button
-                      key={step}
-                      disabled={!order[i + step]}
-                      onClick={() => {
-                        const list = [...order];
-                        list.splice(i, 1);
-                        list.splice(i + step, 0, id);
-                        reorder(list);
-                      }}
-                    >
-                      {step === 1 ? "↓" : "↑"}
-                    </button>
-                  ))}
-                </nav>
-              </div>
-            ))}
-          </section>
-          <Sources linked={status.linked} />
-          <section>
-            <h2>数据同步 · {sync}</h2>
-            <p>
-              {status.linked ? "已链接" : "未链接"}　{status.server}
-            </p>
-            {status.linked && (
+          <nav className="pages">
+            {[0, 1, 2, 3, 4, 6, 5].map((i) => (
               <button
+                key={i}
+                aria-pressed={page === i}
                 onClick={() => {
-                  setSettings(false);
-                  void act("login", true);
+                  navigate(i);
+                  document.querySelector(".pages-content")?.scrollTo(0, 0);
                 }}
               >
-                重新链接账号
+                <span aria-hidden="true">
+                  {["▣", "◐", "◴", "▥", "⇅", "ⓘ", "□"][i]}
+                </span>
+                {pages[i]}
               </button>
-            )}
-            {status.managed && !status.external && (
-              <button onClick={() => act("restore")}>
-                恢复并启动 CLI 服务
+            ))}
+          </nav>
+          {ticket && (
+            <p>
+              请在浏览器中核对验证码 <b>{ticket.code}</b> 并批准链接。
+              <button
+                onClick={() => {
+                  login(undefined);
+                  void act("cancel");
+                }}
+              >
+                取消
               </button>
-            )}
-            {status.external ? (
-              <>
-                {!confirm ? (
-                  <button className="accent" onClick={() => setConfirm(true)}>
-                    由桌面端接管…
-                  </button>
-                ) : (
-                  <>
-                    <p>
-                      将停止并禁用
-                      vibe-usage.service。桌面端只在运行时同步，退出后暂停。原
-                      CLI 和配置会保留。
-                    </p>
-                    <button
-                      onClick={() => {
-                        setConfirm(false);
-                        void act("takeover");
-                      }}
-                    >
-                      确认接管
-                    </button>
-                    <button onClick={() => setConfirm(false)}>取消</button>
-                  </>
-                )}
-              </>
-            ) : (
+            </p>
+          )}
+          <div className={"pages-content page-" + page}>
+            <section>
+              <h2>通用</h2>
+              <div className="tray-demo">
+                <span>▥</span>
+                {tray[0] ? "$44.50" : ""} {tray[1] ? "70.8M" : ""}　◔　周四
+                14:32
+              </div>
               <label className="row">
-                每 30 分钟同步
+                登录桌面后在托盘启动
                 <input
                   type="checkbox"
-                  checked={status.enabled}
-                  onChange={(e) => act("auto", e.target.checked)}
+                  checked={!!auto}
+                  disabled={auto === undefined}
+                  onChange={(e) => act("startup", e.target.checked)}
                 />
               </label>
-            )}
-            <details>
-              <summary>最近同步记录</summary>
-              {[...status.history].reverse().map((h) => (
-                <p className="row" key={h.endedAt}>
-                  {stamp(h.endedAt)} · {h.cliVersion}
-                  <span>
-                    {h.result} · {h.durationMs} ms
-                  </span>
-                </p>
+              <label className="row">
+                在 Dock 中显示
+                <input
+                  type="checkbox"
+                  checked={dock}
+                  onChange={(e) => {
+                    setDock(e.target.checked);
+                    localStorage.setItem(
+                      "dock",
+                      JSON.stringify(e.target.checked),
+                    );
+                    void act("dock", e.target.checked);
+                  }}
+                />
+              </label>
+              {["托盘显示费用", "托盘显示 Token"].map((name, i) => (
+                <label className="row" key={name}>
+                  {name}
+                  <input
+                    type="checkbox"
+                    checked={tray[i]}
+                    onChange={(e) =>
+                      setTray(
+                        tray.map((x, j) => (i === j ? e.target.checked : x)),
+                      )
+                    }
+                  />
+                </label>
               ))}
-            </details>
-          </section>
-          <section>
-            <h2>Vibe Usage Linux 0.4.0</h2>
-            <p>
-              内置 Node {status.node} · CLI {status.version}
-            </p>
-            <p>
-              {status.check && stamp(status.check)} {status.update}
-            </p>
-            <button className="accent" onClick={() => act("check", true)}>
-              检查 CLI 更新
-            </button>{" "}
-            <button onClick={() => act("doctor")}>运行诊断</button>
-            {busy && <small>处理中…</small>}
-            {diagnostic && <pre>{diagnostic}</pre>}
-          </section>
+            </section>
+            <section>
+              <h2>外观</h2>
+              <label className="row">
+                外观
+                <select
+                  value={theme}
+                  onChange={(e) => setTheme(e.target.value)}
+                >
+                  <option value="system">跟随系统</option>
+                  <option value="light">浅色</option>
+                  <option value="dark">深色</option>
+                </select>
+              </label>
+              <label className="row">
+                经典卡片布局
+                <input
+                  type="checkbox"
+                  checked={classic}
+                  onChange={(e) => style(e.target.checked)}
+                />
+              </label>
+              <h3>自定义网页皮肤</h3>
+              <Library draft={draft} edit={edit} fail={fail} />
+              <p>
+                仅导入可信的 HTML 或 ZIP
+                皮肤。皮肤能读取用量和订阅额度，不能直接执行桌面命令。
+              </p>
+              <textarea
+                aria-label="皮肤 HTML"
+                value={draft}
+                maxLength={262144}
+                onChange={(e) => edit(e.target.value)}
+                placeholder="粘贴 HTML 或载入示例"
+              />
+              <button onClick={() => edit(example)}>载入示例</button>
+              <button
+                disabled={!draft.trim()}
+                onClick={() =>
+                  act("preview", {
+                    html: draft,
+                    quotas: selected.map((id) => quotas[id]).filter(Boolean),
+                  })
+                }
+              >
+                独立预览
+              </button>
+              <button
+                className="accent"
+                disabled={!draft.trim()}
+                onClick={() => {
+                  try {
+                    localStorage.setItem("skin", JSON.stringify(draft));
+                    setSkin(draft);
+                    setSettings(false);
+                  } catch {
+                    fail("皮肤占用空间过大，请减少内嵌资源");
+                  }
+                }}
+              >
+                应用皮肤
+              </button>
+              <button
+                onClick={() => {
+                  localStorage.removeItem("skin");
+                  setSkin("");
+                  edit("");
+                }}
+              >
+                恢复原生面板
+              </button>
+            </section>
+            <section>
+              <h2>订阅配额</h2>
+              <p>
+                启用后每 5 分钟读取。Codex 和 Claude
+                默认使用本机记录，其他产品由官方 CLI 查询。
+              </p>
+              <label className="row">
+                显示已用比例
+                <input
+                  type="checkbox"
+                  checked={used}
+                  onChange={(e) => setUsed(e.target.checked)}
+                />
+              </label>
+              <label className="row">
+                通过本机 Codex 实时查询，失败时回退快照
+                <input
+                  type="checkbox"
+                  checked={live}
+                  onChange={(e) => setLive(e.target.checked)}
+                />
+              </label>
+              <label className="row">
+                通过 Claude Code 实时查询，失败时回退快照
+                <input
+                  type="checkbox"
+                  checked={claudeLive}
+                  onChange={(e) => {
+                    setClaudeLive(e.target.checked);
+                    if (e.target.checked) pick({ ...choices, claude: true });
+                  }}
+                />
+              </label>
+              <details>
+                <summary>
+                  ZCode · {status.region ? "已配置" : "配置 API Key"}
+                </summary>
+                <p>密钥保存在系统密钥环，仅供 ZCode 查询额度。</p>
+                <select
+                  aria-label="区域"
+                  value={region}
+                  onChange={(e) => setRegion(e.target.value)}
+                >
+                  <option value="bigmodel">中国大陆 · 智谱</option>
+                  <option value="zai">国际 · Z.ai</option>
+                </select>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  placeholder="API Key"
+                  value={key}
+                  onChange={(e) => setKey(e.target.value)}
+                />
+                <button
+                  disabled={!key.trim() || !!busy}
+                  onClick={() => act("credential", { region, key })}
+                >
+                  保存
+                </button>
+                {status.region && (
+                  <button onClick={() => act("credential", { remove: true })}>
+                    移除密钥
+                  </button>
+                )}
+              </details>
+              {order.map((id, i) => (
+                <div key={id} className="row setting">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={enabled(id)}
+                      onChange={(e) =>
+                        pick({ ...choices, [id]: e.target.checked })
+                      }
+                    />
+                    <Logo id={id} />
+                    {names[id]}
+                  </label>
+                  <small>
+                    {(
+                      id === "claude"
+                        ? status.hasClaude
+                        : id === "codex"
+                          ? quotas.codex
+                          : status.products.find((x) => x.id === id)?.detected
+                    )
+                      ? "已检测"
+                      : ""}
+                  </small>
+                  {id === "cursor" && (
+                    <button onClick={() => act("cursor")}>登录</button>
+                  )}
+                  <nav>
+                    {[-1, 1].map((step) => (
+                      <button
+                        key={step}
+                        disabled={!order[i + step]}
+                        onClick={() => {
+                          const list = [...order];
+                          list.splice(i, 1);
+                          list.splice(i + step, 0, id);
+                          reorder(list);
+                        }}
+                      >
+                        {step === 1 ? "↓" : "↑"}
+                      </button>
+                    ))}
+                  </nav>
+                </div>
+              ))}
+            </section>
+            <section>
+              {page === 3 && <Sources linked={status.linked} />}
+            </section>
+            <section>
+              <h2>数据同步 · {sync}</h2>
+              {!status.linked && !ticket && (
+                <button onClick={() => act("login", true)}>
+                  登录并链接数据
+                </button>
+              )}
+              {status.linked && (
+                <>
+                  <p>
+                    上传项目名称 ·{" "}
+                    {status.project === undefined
+                      ? "等待同步"
+                      : status.project
+                        ? "已开启"
+                        : "已关闭"}
+                    （最近同步时的服务器设置）
+                  </p>
+                  <button onClick={() => act("web")}>前往网页版管理</button>
+                  {reset ? (
+                    <div role="alert">
+                      <p>
+                        这会解除本机桌面端和官方 CLI
+                        的账号链接，停止后续上传。服务器历史和本地会话文件会保留。
+                      </p>
+                      <button onClick={() => askReset(false)}>取消</button>
+                      <button onClick={() => act("reset", status.scope)}>
+                        确认解除链接
+                      </button>
+                    </div>
+                  ) : (
+                    <button onClick={() => askReset(true)}>重置配置…</button>
+                  )}
+                </>
+              )}
+              <p>
+                {status.linked ? "已链接" : "未链接"}　{status.server}
+              </p>
+              {status.linked && (
+                <button
+                  onClick={() => {
+                    void act("login", true);
+                  }}
+                >
+                  重新链接账号
+                </button>
+              )}
+              {status.managed && !status.external && (
+                <button onClick={() => act("restore")}>
+                  恢复并启动 CLI 服务
+                </button>
+              )}
+              {status.external ? (
+                <>
+                  {!confirm ? (
+                    <button className="accent" onClick={() => setConfirm(true)}>
+                      由桌面端接管…
+                    </button>
+                  ) : (
+                    <>
+                      <p>
+                        将停止并禁用
+                        vibe-usage.service。桌面端只在运行时同步，退出后暂停。原
+                        CLI 和配置会保留。
+                      </p>
+                      <button
+                        onClick={() => {
+                          setConfirm(false);
+                          void act("takeover");
+                        }}
+                      >
+                        确认接管
+                      </button>
+                      <button onClick={() => setConfirm(false)}>取消</button>
+                    </>
+                  )}
+                </>
+              ) : (
+                <label className="row">
+                  每 30 分钟同步
+                  <input
+                    type="checkbox"
+                    checked={status.enabled}
+                    onChange={(e) => act("auto", e.target.checked)}
+                  />
+                </label>
+              )}
+              <details>
+                <summary>最近同步记录</summary>
+                {[...status.history].reverse().map((h) => (
+                  <p className="row" key={h.endedAt}>
+                    {stamp(h.endedAt)} · {h.cliVersion}
+                    <span>
+                      {h.result} · {h.durationMs} ms
+                    </span>
+                  </p>
+                ))}
+              </details>
+            </section>
+            <section>
+              <h2>Vibe Usage Linux 0.5.0</h2>
+              <p>
+                内置 Node {status.node} · CLI {status.version}
+              </p>
+              <p>
+                {status.check && stamp(status.check)} {status.update}
+              </p>
+              <button className="accent" onClick={() => act("check", true)}>
+                检查 CLI 更新
+              </button>{" "}
+              <button onClick={() => act("doctor")}>运行诊断</button>
+              {busy && <small>处理中…</small>}
+              {diagnostic && <pre>{diagnostic}</pre>}
+              <details>
+                <summary>开源许可</summary>
+                <Notices />
+              </details>
+            </section>
+            <section>
+              {page === 6 && <Sources directories linked={status.linked} />}
+            </section>
+          </div>
         </>
       ) : (
         <>
           <section>
             <div className="row">
-              <h2>订阅配额 · {used ? "已用" : "剩余"}</h2>
+              <h2>订阅配额{used ? " · 已用" : ""}</h2>
               <button
                 title="刷新额度与用量"
                 disabled={!!busy}
@@ -597,38 +1000,40 @@ function App() {
             </div>
             {classic && (
               <nav className="tabs">
-                {order.map((id) => (
-                  <button
-                    key={id}
-                    draggable
-                    onDragStart={(e) =>
-                      e.dataTransfer.setData("text/plain", id)
-                    }
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      const from = e.dataTransfer.getData("text/plain");
-                      if (!order.includes(from)) return;
-                      const next = order.filter((x) => x !== from);
-                      next.splice(order.indexOf(id), 0, from);
-                      reorder(next);
-                    }}
-                    className={enabled(id) ? "" : "dim"}
-                    aria-pressed={tab === id}
-                    onClick={() => {
-                      if (!enabled(id)) return setSettings(true);
-                      setTab(id);
-                      document.getElementById("card-" + id)?.scrollIntoView({
-                        behavior: "smooth",
-                        block: "nearest",
-                        inline: "start",
-                      });
-                    }}
-                  >
-                    {names[id]}
-                    {enabled(id) && !quotas[id]?.meters.length ? " •" : ""}
-                  </button>
-                ))}
+                {[...selected, ...order.filter((id) => !enabled(id))].map(
+                  (id) => (
+                    <button
+                      key={id}
+                      draggable
+                      onDragStart={(e) =>
+                        e.dataTransfer.setData("text/plain", id)
+                      }
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const from = e.dataTransfer.getData("text/plain");
+                        if (!order.includes(from)) return;
+                        const next = order.filter((x) => x !== from);
+                        next.splice(order.indexOf(id), 0, from);
+                        reorder(next);
+                      }}
+                      className={enabled(id) ? "" : "dim"}
+                      aria-pressed={tab === id}
+                      onClick={() => {
+                        if (!enabled(id)) return setSettings(true, 2);
+                        setTab(id);
+                        document.getElementById("card-" + id)?.scrollIntoView({
+                          behavior: "smooth",
+                          block: "nearest",
+                          inline: "start",
+                        });
+                      }}
+                    >
+                      <Logo id={id} />
+                      {enabled(id) && !quotas[id]?.meters.length ? " •" : ""}
+                    </button>
+                  ),
+                )}
                 <button onClick={() => setSettings(true)}>⚙</button>
               </nav>
             )}
@@ -640,6 +1045,9 @@ function App() {
                 <Meter
                   key={id}
                   id={id}
+                  active={
+                    filters.source === (id === "claude" ? "claude-code" : id)
+                  }
                   q={quotas[id]}
                   used={used}
                   choose={() => {
@@ -653,7 +1061,7 @@ function App() {
               ))}
             </div>
             {!selected.length && (
-              <button onClick={() => setSettings(true)}>
+              <button onClick={() => setSettings(true, 2)}>
                 选择要显示的订阅
               </button>
             )}
@@ -665,6 +1073,7 @@ function App() {
           </section>
           {status.linked && !ticket ? (
             <Dashboard
+              key={status.scope}
               used={used}
               sync={{
                 state:
@@ -699,23 +1108,19 @@ function App() {
                     );
                     break;
                   case "openSettings":
-                    setSettings(true);
-                    requestAnimationFrame(() => {
-                      const i =
-                        (
-                          {
-                            skins: 1,
-                            quotas: 2,
-                            sources: 3,
-                            directories: 3,
-                            sync: 4,
-                            about: 5,
-                          } as Record<string, number>
-                        )[args.page] ?? 0;
-                      document
-                        .querySelectorAll("main section")
-                        [i]?.scrollIntoView();
-                    });
+                    setSettings(
+                      true,
+                      (
+                        {
+                          skins: 1,
+                          quotas: 2,
+                          sources: 3,
+                          directories: 6,
+                          sync: 4,
+                          about: 5,
+                        } as Record<string, number>
+                      )[args.page] ?? 0,
+                    );
                     break;
                   case "quit":
                     void call("quit");
@@ -745,33 +1150,40 @@ function App() {
           ) : (
             <section>
               <h2>近期消耗</h2>
-              <p>
-                链接后，官方 CLI 将同步工具、模型、项目名、设备名、Token
-                用量和活跃时间至 {status.server}。
-              </p>
-              {ticket ? (
-                <>
-                  <p>
-                    请在浏览器核对验证码 <b>{ticket.code}</b> 并批准链接。
-                  </p>
-                  <button
-                    onClick={() => {
-                      login(undefined);
-                      void act("cancel");
-                    }}
-                  >
-                    取消
-                  </button>
-                </>
-              ) : (
-                <button
-                  className="accent"
-                  disabled={!!busy}
-                  onClick={() => act("login")}
-                >
-                  登录并链接数据
-                </button>
-              )}
+              <div className="sign-in">
+                {ticket || busy === "login" ? (
+                  <>
+                    <strong>等待浏览器确认…</strong>
+                    <p>浏览器里显示的验证码和下面一样，再点确认。</p>
+                    <b>{ticket?.code ?? "···· ····"}</b>
+                    {ticket && (
+                      <button
+                        onClick={() => {
+                          login(undefined);
+                          void act("cancel");
+                        }}
+                      >
+                        取消，重新开始
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <strong>登录后可以看用量</strong>
+                    <p>
+                      链接后，CLI 会同步工具、模型、项目名、设备名、Token
+                      用量和活动时段至 {status.server}。
+                    </p>
+                    <button
+                      className="accent"
+                      disabled={!!busy}
+                      onClick={() => act("login")}
+                    >
+                      登录并链接数据
+                    </button>
+                  </>
+                )}
+              </div>
             </section>
           )}
           <footer>
@@ -785,8 +1197,8 @@ function App() {
                 {busy === "sync"
                   ? "正在同步…"
                   : last
-                    ? stamp(last.endedAt) +
-                      (last.result === "success" ? " 已同步" : " 同步失败")
+                    ? relative(last.endedAt) +
+                      (last.result === "success" ? "同步" : " 同步失败")
                     : "立即同步"}
               </button>
             )}

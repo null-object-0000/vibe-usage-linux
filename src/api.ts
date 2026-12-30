@@ -11,6 +11,12 @@ export const stamp = (v: string | number) =>
 export type Quota = {
   id: string;
   planLabel?: string;
+  extraUsage?: {
+    enabled: boolean;
+    spend: number;
+    limit: number;
+    utilization: number | null;
+  } | null;
   fetchedAt: string;
   dataAsOf?: string;
   status: string;
@@ -27,6 +33,9 @@ export type Quota = {
   }[];
 };
 export type Status = {
+  scope: string;
+  project?: boolean;
+  region?: string;
   linked: boolean;
   external: boolean;
   managed: boolean;
