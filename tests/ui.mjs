@@ -144,6 +144,17 @@ try {
           await p.waitForSelector(".chip");
           await p.locator("#card-codex .brand").click();
           await p.waitForSelector("#card-codex.chosen");
+          if (!classic) {
+            await p.locator(".chip.subscription").click();
+            assert.equal(await p.locator(".chip").count(), 1);
+            assert.equal(await p.locator("#card-codex.chosen").count(), 0);
+            const values = p.locator(".metrics button");
+            await values.nth(0).click();
+            assert.match(await values.nth(0).innerText(), /￥/);
+            await values.nth(1).click();
+            await values.nth(1).click();
+            assert.match(await values.nth(1).innerText(), /万|亿/);
+          }
           await p.locator("details summary").click();
           assert.equal(await p.locator(".donut:visible").count(), 5);
           if (!classic) {

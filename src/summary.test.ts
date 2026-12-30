@@ -87,3 +87,11 @@ it("supports multi-year windows from 2023 and rejects invalid dates", () => {
   for (const date of ["2022-12-31", "2024-02-31", "2027-01-01", ""])
     expect(() => range("自定义", [date, date], now)).toThrow();
 });
+import { panelNumber } from "./summary";
+it("matches modern panel precision and switches units at rounded boundaries", () => {
+  expect(panelNumber(0.0005, 0)).toBe("$0.0005");
+  expect(panelNumber(0.0005, 0, true)).toBe("￥0.0035");
+  expect(panelNumber(999950, 1)).toBe("1M");
+  expect(panelNumber(12345, 1, false, true)).toBe("1.23万");
+  expect(panelNumber(99995000, 1, false, true)).toBe("1亿");
+});

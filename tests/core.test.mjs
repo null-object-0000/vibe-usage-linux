@@ -15,9 +15,9 @@ test("skips existing services and recent syncs", () => {
 test("checks Claude account and preserves window resets", () => {
   const p = {
     cachedUsageUtilization: {
-      fetchedAtMs: 1,
+      fetchedAtMs: Date.now(),
       accountUuid: "a",
-      utilization: { five_hour: { utilization: 24, resets_at: "2027-01-01" } },
+      utilization: { five_hour: { utilization: 24, resets_at: "2099-01-01" } },
     },
     oauthAccount: { accountUuid: "b" },
   };
@@ -107,13 +107,13 @@ test("Claude control response retains windows but omits account details", () => 
     {
       email: "private",
       rate_limits: {
-        five_hour: { utilization: 35, resets_at: "2027-01-01T00:00:00Z" },
+        five_hour: { utilization: 35, resets_at: "2099-01-01T00:00:00Z" },
         limits: [
           {
             group: "weekly",
             scope: { model: { display_name: "Opus" } },
             percent: 12,
-            resets_at: 1800000000,
+            resets_at: 4102444800,
           },
         ],
       },
@@ -191,4 +191,39 @@ test("Claude Ultra and extra credit amounts match the macOS display units", () =
     limit: 5,
     utilization: 25,
   });
+});
+test("Claude cache rejects future, stale and reset windows and scopes models to a verified organization", () => {
+  const now = Date.now();
+  const utilization = {
+    five_hour: {
+      utilization: 42,
+      resets_at: new Date(now + 5000).toISOString(),
+    },
+    seven_day: { utilization: 7, resets_at: new Date(now - 1).toISOString() },
+  };
+  const profile = {
+    oauthAccount: {
+      accountUuid: "u",
+      emailAddress: "private@example.com",
+      organizationName: "org",
+    },
+    cachedUsageUtilization: { accountUuid: "u", fetchedAtMs: now, utilization },
+  };
+  const read = () => claude(profile, undefined, now);
+  const live = (organization) =>
+    parseReply({ rate_limits: utilization }, "Max", {
+      email: "private@example.com",
+      organization,
+    });
+  assert.equal(read().meters.length, 1);
+  assert.ok(read()._models.identity);
+  assert.equal(read()._models.identity, live("org")._models.identity);
+  assert.notEqual(read()._models.identity, live("other")._models.identity);
+  assert.ok(!JSON.stringify(read()).includes("private"));
+  delete profile.cachedUsageUtilization.accountUuid;
+  assert.equal(read()._models.identity, null);
+  for (const offset of [1, -604800001]) {
+    profile.cachedUsageUtilization.fetchedAtMs = now + offset;
+    assert.equal(read(), null);
+  }
 });

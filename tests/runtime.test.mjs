@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import { execFile } from "node:child_process";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -129,4 +131,55 @@ test("unlink only the reviewed account, preserving CLI settings and local files"
     apiUrl: initial.apiUrl,
     hostname: "test",
   });
+});
+test("an in-flight device approval cannot replace a newly linked account", async (t) => {
+  const { home, run } = sandbox(t);
+  const file = join(home, "config/config.json");
+  mkdirSync(join(home, "config"));
+  mkdirSync(join(home, "vibe-usage-linux"));
+  let hits = 0;
+  const server = createServer((req, res) => {
+    hits++;
+    writeFileSync(file, JSON.stringify({ ...initial, apiKey: "switched" }));
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ apiKey: "obsolete" }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const initial = {
+    apiUrl: "http://127.0.0.1:" + server.address().port,
+    apiKey: "original",
+  };
+  writeFileSync(file, JSON.stringify(initial));
+  const ticket = {
+    code: "test",
+    relink: true,
+    scope: run("status").scope,
+    server: initial.apiUrl,
+    until: Date.now() + 30000,
+  };
+  writeFileSync(
+    join(home, "vibe-usage-linux/pending.json"),
+    JSON.stringify(ticket),
+  );
+  const out = await new Promise((resolve, reject) => {
+    const child = execFile(
+      join(runtime, "node"),
+      [join(runtime, "bridge.mjs"), "poll"],
+      {
+        timeout: 10000,
+        env: {
+          HOME: home,
+          PATH: "/nonexistent",
+          XDG_DATA_HOME: home,
+          VIBE_USAGE_CONFIG_DIR: join(home, "config"),
+        },
+      },
+      (err, stdout) => (err ? reject(err) : resolve(stdout)),
+    );
+    child.stdin.end("null");
+  });
+  assert.equal(hits, 1);
+  assert.ok(JSON.parse(out.split("VUL:").at(-1)).error);
+  assert.equal(JSON.parse(readFileSync(file)).apiKey, "switched");
 });

@@ -247,3 +247,28 @@ export function parseSelection(
   }
   return next;
 }
+
+export const cnyPerUsd = 7;
+export function panelNumber(
+  n: number,
+  index: number,
+  cny = false,
+  chinese = false,
+) {
+  if (!Number.isFinite(n) || n < 0) return "—";
+  if (index === 0) {
+    const value = n * (cny ? cnyPerUsd : 1);
+    return (
+      (cny ? "￥" : "$") + value.toFixed(value > 0 && value < 0.01 ? 4 : 2)
+    );
+  }
+  if (index !== 1 && index !== 2) return format(n, index);
+  const base = chinese ? 10000 : 1000;
+  const units = chinese ? ["", "万", "亿"] : ["", "K", "M", "B"];
+  if (n < base) return String(n);
+  for (let i = 1; i < units.length; i++) {
+    const rounded = Number((n / base ** i).toPrecision(3));
+    if (rounded < base || i === units.length - 1) return rounded + units[i];
+  }
+  return String(n);
+}

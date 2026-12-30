@@ -172,11 +172,11 @@ footer button + button {
   border-inline: 2.5px solid transparent;
   transform: translateX(-50%);
 }
-.provider.chosen .brand,
-.provider.chosen .meters {
+.classic .provider.chosen .brand,
+.classic .provider.chosen .meters {
   color: var(--accent);
 }
-.chosen .bar span {
+.classic .chosen .bar span {
   background: var(--accent);
 }
 .tooltip {
@@ -636,4 +636,30 @@ footer button + button {
   border-radius: 0;
   flex: 1;
   text-align: left;
+}
+.panel:not(.classic) .provider > .row {
+  border-radius: 7px;
+  transition: background 120ms;
+}
+.panel:not(.classic) .provider:hover > .row {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.panel:not(.classic) .provider.chosen > .row {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.usage-title {
+  gap: 8px;
+}
+.chip.subscription {
+  height: 20px;
+  padding: 0 4px 0 7px;
+  gap: 5px;
+  border-radius: 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.subscription span {
+  width: 12px;
+  color: var(--sub);
 }

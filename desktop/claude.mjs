@@ -9,13 +9,16 @@ import {
   UNSUPPORTED_EGRESS_REGIONS,
 } from "./cli/src/egress-check.js";
 
-export function parseReply(reply, plan) {
-  const quota = claude({
-    cachedUsageUtilization: {
-      fetchedAtMs: Date.now(),
-      utilization: reply?.rate_limits,
+export function parseReply(reply, plan, account = {}) {
+  const quota = claude(
+    {
+      cachedUsageUtilization: {
+        fetchedAtMs: Date.now(),
+        utilization: reply?.rate_limits,
+      },
     },
-  });
+    account,
+  );
   if (!quota) return null;
   const value = reply.subscription_type || plan;
   const label = typeof value === "string" ? value.trim().toLowerCase() : "";
@@ -75,7 +78,7 @@ export async function liveClaude() {
       },
     });
     let done = false,
-      plan,
+      account,
       initialized = false;
     const timer = setTimeout(() => finish(null), 20000);
     function finish(value) {
@@ -102,10 +105,10 @@ export async function liveClaude() {
         if (r.subtype !== "success") return finish(null);
         if (!initialized && r.request_id === "init") {
           initialized = true;
-          plan = r.response?.account?.subscriptionType;
+          account = r.response?.account;
           send("usage", { subtype: "get_usage", skip_behaviors: true });
         } else if (initialized && r.request_id === "usage")
-          finish(parseReply(r.response, plan));
+          finish(parseReply(r.response, account?.subscriptionType, account));
       } catch {
         finish(null);
       }

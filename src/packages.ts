@@ -88,7 +88,7 @@ function assemble(files: Record<string, Uint8Array>) {
   }
   function data(path: string, from: string) {
     const bytes = files[resolve(path, from)];
-    const type = mime[path.split(".").pop()!.toLowerCase()];
+    const type = mime[path.split(/[?#]/)[0].split(".").pop()!.toLowerCase()];
     if (!type) throw Error("资源格式不支持");
     consume(bytes.length * 1.35);
     let raw = "";
@@ -106,12 +106,34 @@ function assemble(files: Record<string, Uint8Array>) {
     consume(files[path].length);
     return strFromU8(files[path]);
   }
+  function styles(path: string, parents: string[] = []): string {
+    if (parents.includes(path) || parents.length >= 32)
+      throw Error("样式表循环引用或嵌套过深");
+    if (!/\.css$/i.test(path)) throw Error("仅支持包内 CSS 样式表");
+    const css = inline(code(path), path);
+    return css.replace(
+      /\/\*[\s\S]*?\*\/|@import\s+(?:url\(\s*(?:"([^"]+)"|'([^']+)'|([^\s)]+))\s*\)|"([^"]+)"|'([^']+)')\s*([^;{}]*);/gi,
+      (match, a, b, c, d, e, media) => {
+        if (match.startsWith("/*")) return match;
+        const source = a || b || c || d || e;
+        if (/^(?:[a-z]+:|\/)/i.test(source))
+          throw Error("仅支持包内 CSS 样式表");
+        consume(32);
+        const child = styles(resolve(source, path), [...parents, path]);
+        return media.trim() ? "@media " + media + "{" + child + "}" : child;
+      },
+    );
+  }
   const html = inline(code(entry), entry)
     .replace(
       /<link\b(?=[^>]*\brel=["']stylesheet["'])[^>]*\bhref=["']([^"']+)["'][^>]*>/gi,
       (_, src) => {
         const css = resolve(src, entry);
-        return "<style>" + inline(code(css), css) + "</style>";
+        return (
+          "<style>" +
+          styles(css).replace(/<\/style/gi, "<\\/style") +
+          "</style>"
+        );
       },
     )
     .replace(

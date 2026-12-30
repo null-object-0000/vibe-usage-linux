@@ -49,3 +49,24 @@ it("applies the upstream entry count and resolves stylesheet-relative assets", (
     ),
   ).toThrow(/数量/);
 });
+it("resolves nested local imports with media conditions and bounds recursive imports", () => {
+  const pack = (inner: string) =>
+    unpack(
+      zipSync({
+        "skin/manifest.json": strToU8("{}"),
+        "skin/index.html": strToU8('<link rel="stylesheet" href="main.css">'),
+        "skin/main.css": strToU8(
+          '@import "sub/theme.css" screen and (min-width: 40px);',
+        ),
+        "skin/sub/theme.css": strToU8(inner),
+        "skin/bg.css": strToU8("body{background:url(dot.png)}"),
+        "skin/dot.png": new Uint8Array([1, 2, 3]),
+      }),
+    );
+  expect(pack("@import url(../bg.css);").html).toContain(
+    "@media screen and (min-width: 40px){body{background:url(data:image/png;base64,AQID)}",
+  );
+  expect(() => pack('@import "../main.css";')).toThrow(/循环/);
+  expect(() => pack('@import "../../outside.css";')).toThrow(/超出/);
+  expect(() => pack('@import "https://example.com/x.css";')).toThrow(/包内/);
+});

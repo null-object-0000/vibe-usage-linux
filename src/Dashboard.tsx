@@ -1,6 +1,8 @@
+import { glyphs } from "./glyphs";
 import { Distribution } from "./Distribution";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
+  panelNumber,
   metrics,
   periods,
   range,
@@ -12,14 +14,16 @@ import {
   type Data,
 } from "./summary";
 import { Skin } from "./Skin";
-import { call, stamp, type Quota } from "./api";
+import { call, names, preference, stamp, type Quota } from "./api";
 
 function Chart({
+  display,
   classic,
   points,
   index,
   hourly,
 }: {
+  display: (n: number, i: number, exact?: boolean) => string;
   classic: boolean;
   points: [number, number[]][];
   index: number;
@@ -84,10 +88,10 @@ function Chart({
     >
       <small>
         {cursor === undefined
-          ? format(peak, index)
+          ? display(peak, index)
           : stamp(points[i][0]) +
             " · " +
-            format(points[i][1][index], index, true)}
+            display(points[i][1][index], index, true)}
       </small>
       <svg viewBox="0 0 440 125" preserveAspectRatio="none">
         <defs>
@@ -150,7 +154,7 @@ function Chart({
   );
 }
 function Figure({ value }: { value: string }) {
-  const parts = /^(\$?)([0-9,]+)(.*)$/.exec(value);
+  const parts = /^([$￥]?)([0-9,]+)(.*)$/.exec(value);
   return parts ? (
     <>
       <span>{parts[1]}</span>
@@ -162,6 +166,7 @@ function Figure({ value }: { value: string }) {
   );
 }
 export function Dashboard({
+  scope,
   skin,
   preview = false,
   onAction,
@@ -171,9 +176,14 @@ export function Dashboard({
   classic,
   tick,
   tray,
-  filters,
+  filters: manual,
+  subscription,
+  clearSubscription,
   change,
 }: {
+  scope?: string;
+  subscription?: string;
+  clearSubscription?: () => void;
   skin: string;
   preview?: boolean;
   onAction?: (name: string, args: Record<string, string>) => boolean;
@@ -186,6 +196,27 @@ export function Dashboard({
   filters: Filters;
   change: (f: Filters) => void;
 }) {
+  const filters = useMemo(
+    () =>
+      subscription
+        ? {
+            ...manual,
+            source:
+              subscription === "claude"
+                ? "claude-code"
+                : subscription === "opencode-go"
+                  ? "opencode"
+                  : subscription,
+          }
+        : manual,
+    [manual, subscription],
+  );
+  const [cny, yuan] = useState(false),
+    [chinese, wan] = useState(false);
+  const display = (n: number, i: number, exact = false) =>
+    classic || (exact && i !== 0)
+      ? format(n, i, exact)
+      : panelNumber(n, i, cny, chinese);
   const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
     .toISOString()
     .slice(0, 10);
@@ -196,21 +227,29 @@ export function Dashboard({
     [filtering, toggle] = useState(false);
   const [byCost, cost] = useState(true);
   const [native, restore] = useState(false);
-  const [metric, select] = useState(0),
+  const [metric, select] = useState(() =>
+      classic
+        ? 0
+        : Math.max(0, metrics.indexOf(preference("recentUsageMetric", ""))),
+    ),
     [exact, setExact] = useState(false);
-  const [report, save] = useState<{
+  const [saved, save] = useState<{
       fingerprint: string;
+      period: string;
+      filters: Filters;
       data: Data;
       span: ReturnType<typeof range>;
     }>(),
     [error, fail] = useState("");
+  const fingerprint = JSON.stringify([scope, period, dates, filters]);
+  const report =
+    (skin && !native) || saved?.fingerprint === fingerprint ? saved : undefined;
   useEffect(() => {
     let alive = true;
     fail("");
     try {
-      const fingerprint = JSON.stringify([period, dates, filters]);
       const span = range(period, dates, Date.now());
-      call<Data>("usage", { ...span, filters })
+      call<Data>("usage", { ...span, filters, scope })
         .then((data) => {
           if (alive)
             save((prev) => {
@@ -221,7 +260,7 @@ export function Dashboard({
                 prev.fingerprint === fingerprint
               )
                 data.activity = prev.data.activity;
-              return { data, span, fingerprint };
+              return { data, span, fingerprint, period, filters };
             });
         })
         .catch((e) => {
@@ -233,9 +272,9 @@ export function Dashboard({
     return () => {
       alive = false;
     };
-  }, [period, dates, tick, filters]);
-  const data = report?.data;
-  const stats = report && summarize(report.data, filters, report.span);
+  }, [scope, period, dates, tick, filters]);
+  const data = saved?.data;
+  const stats = report && summarize(report.data, report.filters, report.span);
   const allStats = report && summarize(report.data, {}, report.span);
   const title =
     allStats && !error
@@ -256,16 +295,40 @@ export function Dashboard({
   return (
     <section>
       <div className="row">
-        <h2>近期消耗</h2>
+        <div className="row usage-title">
+          <h2>近期消耗</h2>
+          {subscription && (
+            <button
+              className="chip subscription"
+              aria-label={"取消只看" + names[subscription]}
+              title="看全部"
+              onClick={clearSubscription}
+            >
+              <svg
+                width="11"
+                height="11"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                fillRule="evenodd"
+                aria-hidden="true"
+              >
+                {glyphs[subscription]?.map((d, i) => (
+                  <path key={i} d={d} />
+                ))}
+              </svg>
+              {names[subscription]} <span>×</span>
+            </button>
+          )}
+        </div>
         <nav>
           {periods.slice(0, 5).map((p) => (
             <button
               key={p}
               aria-pressed={period === p}
               onClick={() => {
-                save(undefined);
+                if (!skin || native) save(undefined);
                 periodSet(p);
-                if (period === p) change({ ...filters });
+                if (period === p) change({ ...manual });
               }}
             >
               {p}
@@ -304,9 +367,7 @@ export function Dashboard({
               .filter(Boolean)
               .sort()
               .map((v) => {
-                const values = [filters[dimension] ?? ""]
-                  .flat()
-                  .filter(Boolean);
+                const values = [manual[dimension] ?? ""].flat().filter(Boolean);
                 return (
                   <label key={v}>
                     <input
@@ -317,7 +378,7 @@ export function Dashboard({
                           ? [...values, v]
                           : values.filter((x) => x !== v);
                         change({
-                          ...filters,
+                          ...manual,
                           [dimension]: next.length > 1 ? next : next[0] || "",
                         });
                       }}
@@ -348,7 +409,7 @@ export function Dashboard({
                   range("自定义", draft, Date.now());
                   setDates([...draft]);
                   periodSet("自定义");
-                  save(undefined);
+                  if (!skin || native) save(undefined);
                   toggle(false);
                   fail("");
                 } catch (e) {
@@ -361,7 +422,7 @@ export function Dashboard({
           </div>
         </div>
       )}
-      {(Object.values(filters).some(Boolean) || period === "自定义") && (
+      {(Object.values(manual).some(Boolean) || period === "自定义") && (
         <button
           className="chip"
           onClick={() => {
@@ -371,7 +432,7 @@ export function Dashboard({
         >
           {[
             period === "自定义" ? dates.join(" – ") : "",
-            ...Object.values(filters),
+            ...Object.values(manual),
           ]
             .filter(Boolean)
             .join(" · ")}{" "}
@@ -391,7 +452,7 @@ export function Dashboard({
               <Skin
                 key={data.scope}
                 data={data}
-                filters={filters}
+                filters={report!.filters}
                 change={change}
                 setDates={setDates}
                 preview={preview}
@@ -400,7 +461,7 @@ export function Dashboard({
                 sync={sync}
                 scope={data.scope ?? ""}
                 html={skin}
-                period={period}
+                period={report!.period}
                 stats={stats}
                 activity={data.activity}
                 span={report!.span}
@@ -421,7 +482,16 @@ export function Dashboard({
                     aria-pressed={metric === i}
                     title={format(stats.totals[i], i, true)}
                     onClick={() => {
-                      setExact(metric === i && !exact);
+                      if (classic) setExact(metric === i && !exact);
+                      else {
+                        if (metric === i && i === 0) yuan(!cny);
+                        if (metric === i && i === 1) wan(!chinese);
+                        if (!preview)
+                          localStorage.setItem(
+                            "recentUsageMetric",
+                            JSON.stringify(m),
+                          );
+                      }
                       select(i);
                       if (i < 2) cost(i === 0);
                     }}
@@ -431,7 +501,7 @@ export function Dashboard({
                       {metric === i && exact ? (
                         format(stats.totals[i], i, true)
                       ) : (
-                        <Figure value={format(stats.totals[i], i)} />
+                        <Figure value={display(stats.totals[i], i)} />
                       )}
                     </strong>
                   </button>
@@ -442,6 +512,7 @@ export function Dashboard({
                 <p>未能读取活跃时长</p>
               ) : (
                 <Chart
+                  display={display}
                   classic={classic}
                   points={stats.points}
                   hourly={report!.span.hourly}
@@ -506,7 +577,7 @@ export function Dashboard({
                               .filter(([id]) => display(id) === v)
                               .map(([id]) => id);
                       change({
-                        ...filters,
+                        ...manual,
                         [d]: ids.length === 1 ? ids[0] : ids,
                       });
                     }}

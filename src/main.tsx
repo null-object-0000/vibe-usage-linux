@@ -251,6 +251,7 @@ function App() {
   const [choices, pick] = useState<Record<string, boolean>>(() =>
     preference("choices", {}),
   );
+  const [subscription, selectSubscription] = useState("");
   const [filters, change] = useState<Filters>({}),
     [tick, bump] = useState(0),
     [busy, setBusy] = useState(""),
@@ -342,6 +343,13 @@ function App() {
         : id !== "antigravity" &&
           !!s?.products.find((p) => p.id === id)?.detected);
   const selected = order.filter((id) => enabled(id));
+  const focused =
+    !classic && selected.length > 1 && selected.includes(subscription)
+      ? subscription
+      : "";
+  useEffect(() => {
+    if (subscription && !focused) selectSubscription("");
+  }, [subscription, focused]);
   async function load(only?: string) {
     const n = ++seq.current;
     const [s, snapshot] = await Promise.all([
@@ -351,6 +359,7 @@ function App() {
     if (n !== seq.current) return;
     if (account.current && account.current !== s.scope) {
       change({});
+      selectSubscription("");
       setQuotas({});
       show("");
     }
@@ -500,6 +509,13 @@ function App() {
       bump((x) => x + 1);
       update();
     }, 300000);
+    const opened = listen("panel-open", () => {
+      selectSubscription("");
+      if (!settings)
+        document
+          .querySelectorAll("details[open]")
+          .forEach((el) => el.removeAttribute("open"));
+    });
     const synced = listen("synced", () => {
       bump((x) => x + 1);
       update();
@@ -520,6 +536,7 @@ function App() {
     });
     return () => {
       clearInterval(timer);
+      void opened.then((f) => f());
       void synced.then((f) => f());
       window.removeEventListener("keydown", hide);
       void native.then((f) => f());
@@ -1150,7 +1167,10 @@ function App() {
                   key={id}
                   id={id}
                   active={
-                    filters.source === (id === "claude" ? "claude-code" : id)
+                    classic
+                      ? filters.source ===
+                        (id === "claude" ? "claude-code" : id)
+                      : focused === id
                   }
                   q={quotas[id]}
                   repair={() =>
@@ -1160,6 +1180,11 @@ function App() {
                   }
                   used={used}
                   choose={() => {
+                    if (!classic) {
+                      if (selected.length > 1)
+                        selectSubscription(focused === id ? "" : id);
+                      return;
+                    }
                     const source = id === "claude" ? "claude-code" : id;
                     change({
                       ...filters,
@@ -1192,6 +1217,9 @@ function App() {
           {status.linked && !ticket ? (
             <Dashboard
               key={status.scope}
+              scope={status.scope}
+              subscription={focused}
+              clearSubscription={() => selectSubscription("")}
               used={used}
               sync={{
                 state:

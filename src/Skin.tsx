@@ -1,3 +1,4 @@
+import { cnyPerUsd } from "./summary";
 import { alertFor } from "./pace";
 import { useEffect, useRef, useState } from "react";
 import { names, type Quota } from "./api";
@@ -77,7 +78,7 @@ function snapshot({
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       appearance: getComputedStyle(document.documentElement).colorScheme,
       quotaDisplayMode: used ? "used" : "remaining",
-      cnyPerUsd: 7,
+      cnyPerUsd,
       appVersion: "0.5.0",
     },
     sync: sync ?? { state: "idle", lastSuccessAt: null },

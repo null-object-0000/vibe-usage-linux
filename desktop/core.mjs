@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 export function query({ from, to, hourly, filters = {} }) {
   if (
     !Number.isFinite(from) ||
@@ -24,16 +25,26 @@ export function query({ from, to, hourly, filters = {} }) {
     } else if (filters[key]) q.set(key, filters[key]);
   return { usage, activity: "/api/usage/activity?" + q };
 }
-export function claude(profile) {
+export function claude(profile, liveAccount, now = Date.now()) {
   const cache = profile?.cachedUsageUtilization;
   if (
     !cache ||
+    !Number.isFinite(cache.fetchedAtMs) ||
+    cache.fetchedAtMs > now ||
+    now - cache.fetchedAtMs > 7 * 86400000 ||
     (cache.accountUuid &&
       cache.accountUuid !== profile.oauthAccount?.accountUuid)
   )
     return null;
   const meters = Object.entries(cache.utilization ?? {}).flatMap(([key, v]) => {
     if (
+      ![
+        "five_hour",
+        "seven_day",
+        "seven_day_sonnet",
+        "seven_day_opus",
+      ].includes(key) ||
+      (!liveAccount && Date.parse(v?.resets_at) <= now) ||
       !Number.isFinite(v?.utilization) ||
       !Number.isFinite(Date.parse(v.resets_at))
     )
@@ -52,10 +63,14 @@ export function claude(profile) {
       },
     ];
   });
+  if (!liveAccount && !meters.some((m) => ["5h", "7d"].includes(m.label)))
+    return null;
+  const modelStart = meters.length;
   for (const item of Array.isArray(cache.utilization?.limits)
     ? cache.utilization.limits
     : []) {
-    const label = item?.scope?.model?.display_name;
+    const name = item?.scope?.model?.display_name;
+    const label = typeof name === "string" ? name.trim() : "";
     if (item?.group !== "weekly" || !label || !Number.isFinite(item.percent))
       continue;
     const reset = new Date(
@@ -63,9 +78,10 @@ export function claude(profile) {
         ? item.resets_at * 1000
         : item.resets_at,
     );
-    if (Number.isFinite(+reset))
+    if (+reset > now)
       meters.push({
         label,
+        windowSeconds: 604800,
         utilization: item.percent,
         resetsAt: reset.toISOString(),
       });
@@ -86,10 +102,31 @@ export function claude(profile) {
           utilization: limit > 0 ? (100 * spend) / limit : null,
         }
       : null;
-  return (meters.length || extraUsage?.enabled) &&
-    Number.isFinite(cache.fetchedAtMs)
+  const account =
+    liveAccount ??
+    (cache.accountUuid
+      ? {
+          email: profile.oauthAccount?.emailAddress,
+          organization: profile.oauthAccount?.organizationName,
+        }
+      : {});
+  // The native bridge consumes this metadata before returning to the WebView.
+  const identity =
+    typeof account.email === "string" && account.email
+      ? createHash("sha256")
+          .update(JSON.stringify([account.email, account.organization || null]))
+          .digest("hex")
+      : null;
+  return meters.length || extraUsage?.enabled
     ? {
         id: "claude",
+        _models: {
+          identity,
+          observed: cache.fetchedAtMs,
+          reported: Object.hasOwn(cache.utilization ?? {}, "limits"),
+          start: modelStart,
+          resets: meters.slice(modelStart).map((m) => Date.parse(m.resetsAt)),
+        },
         extraUsage,
         meters,
         fetchedAt: new Date(cache.fetchedAtMs).toISOString(),

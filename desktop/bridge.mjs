@@ -126,9 +126,11 @@ function history() {
       durationMs,
     }));
 }
-const scope = createHash("sha256")
-  .update(JSON.stringify([server, config?.apiKey]))
-  .digest("hex");
+const accountScope = (config) =>
+  createHash("sha256")
+    .update(JSON.stringify([currentApiUrl(config?.apiUrl), config?.apiKey]))
+    .digest("hex");
+const scope = accountScope(config);
 const credentialFile = join(base, "zcode.json");
 const region = read(credentialFile)?.region;
 function secret(operation, input) {
@@ -198,6 +200,7 @@ async function login(relink) {
   write(pending, {
     code: device.deviceCode,
     server,
+    scope,
     relink,
     until: Date.now() + (device.expiresIn || 900) * 1000,
   });
@@ -206,21 +209,34 @@ async function login(relink) {
 }
 async function poll() {
   const ticket = read(pending);
-  if (!ticket || ticket.until < Date.now()) throw Error("验证码已过期");
+  if (
+    !ticket?.code ||
+    !Number.isFinite(ticket.until) ||
+    ticket.until <= Date.now()
+  )
+    throw Error("验证码已过期");
+  if (ticket.server !== server || ticket.scope !== scope)
+    throw Error("账号配置已变更，请重新登录");
   const response = await pollDeviceCode(server, ticket.code);
+  const latest = loadConfig();
+  if (
+    ticket.until <= Date.now() ||
+    accountScope(latest) !== scope ||
+    (!latest && existsSync(getConfigPath())) ||
+    read(pending)?.code !== ticket.code
+  )
+    throw Error("登录已取消或账号配置已变更");
   if (response.error === "authorization_pending") return false;
   if (
     !response.apiKey ||
-    read(pending)?.code !== ticket.code ||
-    ticket.server !== server ||
     (!ticket.relink && (linked || (!config && existsSync(getConfigPath()))))
   )
     throw Error("登录已取消或账号配置已变更");
   saveConfig({
-    ...config,
+    ...latest,
     apiKey: response.apiKey,
     apiUrl: server,
-    hostname: config?.hostname || hostname(),
+    hostname: latest?.hostname || hostname(),
   });
   rmSync(pending, { force: true });
   return true;
@@ -250,21 +266,25 @@ function separate(command, args) {
 }
 async function dashboard(opts) {
   if (!linked) throw Error("请先登录");
+  if (opts.scope && opts.scope !== scope) throw Error("账号已切换，请刷新");
   const { usage, activity } = query(opts);
   const get = (path) =>
     getJson(server, config.apiKey, path, { timeoutMs: 30000 });
-  if (action === "activity") return get(activity);
+  if (action === "activity") {
+    const result = await get(activity);
+    if (accountScope(loadConfig()) !== scope) throw Error("账号已切换，请刷新");
+    return result;
+  }
   const [data, time] = await Promise.all([
     get(usage),
     (action === "buckets" ? Promise.resolve(null) : get(activity)).catch(
       () => null,
     ),
   ]);
+  if (accountScope(loadConfig()) !== scope) throw Error("账号已切换，请刷新");
   if (!Array.isArray(data.buckets)) throw Error("无法识别服务器数据");
   return {
-    scope: createHash("sha256")
-      .update(JSON.stringify([server, config.apiKey]))
-      .digest("hex"),
+    scope,
     buckets: data.buckets,
     names: data.names,
     activity: time,
@@ -312,8 +332,8 @@ async function sync(manual) {
 async function main(action, payload) {
   if (!routed && action === "usage") {
     const [report, time] = await Promise.all([
-      separate("buckets", payload),
-      separate("activity", payload).catch(() => null),
+      separate("buckets", { scope, ...payload }),
+      separate("activity", { scope, ...payload }).catch(() => null),
     ]);
     return { ...report, activity: time };
   }

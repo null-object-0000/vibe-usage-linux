@@ -3,6 +3,7 @@ mod skin_file;
 use tauri::{menu::MenuBuilder, tray::TrayIconBuilder, AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
 
+mod claude_models;
 mod runtime;
 static PREVIEW: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
 
@@ -165,7 +166,11 @@ fn open_settings(app: &AppHandle, page: u64) -> Result<(), String> {
     Ok(())
 }
 fn show(app: &AppHandle) {
+    use tauri::Emitter;
     if let Some(w) = app.get_webview_window("main") {
+        if !w.is_visible().unwrap_or(false) {
+            let _ = w.emit("panel-open", ());
+        }
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();

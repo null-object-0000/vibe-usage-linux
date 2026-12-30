@@ -59,6 +59,11 @@ pub fn call(action: &str, payload: Value) -> Result<Value, String> {
     if let Some(e) = reply["error"].as_str() {
         return Err(e.to_owned());
     }
+    match action {
+        "claude" => crate::claude_models::apply(&mut reply["result"]),
+        "status" => crate::claude_models::apply(&mut reply["result"]["claude"]),
+        _ => {}
+    }
     Ok(reply["result"].take())
 }
 pub fn start(app: tauri::AppHandle) {
