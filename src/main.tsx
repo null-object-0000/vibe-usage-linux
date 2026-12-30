@@ -1317,13 +1317,15 @@ function App() {
           <section>
             <div className="row">
               <h2>订阅配额{used ? " · 已用" : ""}</h2>
-              <button
-                title="刷新额度与用量"
-                disabled={!!busy}
-                onClick={() => act("refresh")}
-              >
-                {busy ? "读取中…" : "⟳"}
-              </button>
+              {(!classic || status.linked) && (
+                <button
+                  title="刷新额度与用量"
+                  disabled={!!busy}
+                  onClick={() => act("refresh")}
+                >
+                  {busy ? "读取中…" : "⟳"}
+                </button>
+              )}
             </div>
             {classic && (
               <nav className="tabs" aria-label="订阅产品">
@@ -1358,9 +1360,13 @@ function App() {
                       " · " +
                       (!enabled(id)
                         ? "未启用"
-                        : quotas[id]?.meters.length
-                          ? "查看额度"
-                          : quotaMessage(quotas[id]))
+                        : refreshing.includes(id)
+                          ? "正在读取…"
+                          : quotas[id]?.pauseReason
+                            ? "读取已暂停"
+                            : quotas[id]?.status === "ok"
+                              ? "查看额度"
+                              : quotaMessage(quotas[id]))
                     }
                     onClick={() => {
                       if (!enabled(id)) return setSettings(true, 2);
@@ -1376,7 +1382,9 @@ function App() {
                         quotas[id].pauseReason) && (
                         <span
                           className="warning-dot"
-                          aria-label="额度读取异常"
+                          aria-label={
+                            quotas[id].pauseReason ? "读取已暂停" : "额度读取异常"
+                          }
                         />
                       )}
                   </button>
@@ -1573,6 +1581,15 @@ function App() {
                     ? relative(last.endedAt) +
                       (last.result === "success" ? "同步" : " 同步失败")
                     : "立即同步"}
+              </button>
+            )}
+            {classic && !status.linked && (
+              <button
+                title="刷新订阅配额"
+                disabled={!!busy}
+                onClick={() => act("quotaOnly")}
+              >
+                {busy === "quotaOnly" ? "读取中…" : "⟳"}
               </button>
             )}
             <button title="退出桌面端" onClick={() => call("quit")}>

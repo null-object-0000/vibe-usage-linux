@@ -14,6 +14,21 @@
 | 皮肤 | 内置极简、全部数据和新建模板。按皮肤宽高独立显示，原生标题栏保留切换入口。支持编辑、导入、保存、独立预览、报错与脱敏复制、包内相对路径 fetch GET、HTML 和目录跟随及重启恢复、嵌套 CSS、包内相对 JS 模块离线合并、按需加载、额度状态映射和周期切换期间的上次读数。测试覆盖符号链接拒绝、资源变更、内置皮肤渲染和模板存储 | ZIP 上限 20 MiB、2000 项，最多 200 个资源文件、合计 5 MiB。尚未覆盖无固定目录或扩展名的动态模块路径、原生资源协议、打包前源文件行号及 WebKit 进程崩溃诊断 |
 | 发布 | Debian 包与 UManager | macOS Sparkle 和 Dock 原生行为不移植 |
 
+## 2026-12-31 上游复核
+
+### 功能
+
+- npm 官方 latest 仍为 `0.15.27`。清单、锁文件、内置 CLI 版本一致，锁文件完整性值匹配 npm。隔离环境执行 `quota discover --json` 返回 schemaVersion 1 和六个产品。核对了桥接层按产品传递 `--product` 和读取 `products` 的协议，未向供应商发起真实查询。
+- 正式版 [QuotaTabStripView.swift](https://github.com/vibe-cafe/vibe-usage-app/blob/v0.10.4/VibeUsage/Views/QuotaTabStripView.swift) 和 AppState.quotaWarningSnapshot 区分暂停与失败。经典标签在网络检查暂停时保留已有读数，提示“读取已暂停”，成功后清除警告。对应上游 QuotaProductTests 和 RateLimitCoordinatorTests。
+- [正式版之后的变更](https://github.com/vibe-cafe/vibe-usage-app/compare/v0.10.4...43d129da471ef5d7da90a76ab91e7b774f116254)中，提前适配了尚未发布的 [经典面板页脚](https://github.com/vibe-cafe/vibe-usage-app/commit/6fe52e7)。参照 PanelInteractionTests，未链接时把刷新入口移至退出按钮旁。模拟验证禁用 Cursor 后仅向 CLI 请求 Grok，不请求用量或上传，退出动作可用。保留 Linux 已链接时的同步入口。macHead 记录审查位置，正式版仍为 v0.10.4。
+- macOS 分层图标、Xcode 打包和 Windows 启动器路径检查不适用于 Linux。上游重置测试调整了等待条件，未改运行逻辑。Linux 的模拟换号与解除链接测试通过，未验证真实审批和断网恢复。
+
+### 界面与回归
+
+- 对照正式版 ModernQuotaCard、PopoverView 和官方 [默认态](https://github.com/vibe-cafe/vibe-usage-app/blob/v0.10.4/docs/demo-1.png)、[高亮态](https://github.com/vibe-cafe/vibe-usage-app/blob/v0.10.4/docs/demo-2.png)，检查了四行配额、四列指标、曲线、页脚和悬浮详情。模拟数据的周期、警告和曲线与截图不同。官方两图只覆盖深色新版，未据此判定其他页面像素一致。
+- 隔离 HOME 和 XDG 目录，使用 Chromium 和模拟桌面接口。明暗主题下新版、经典面板及设置共八组通过，含七页设置、皮肤预览与错误处理、经典暂停及恢复。未验证 WebKitGTK 实机字体、高分屏浮层、触控板惯性、其他供应商异常及原生皮肤进程崩溃。
+- `npm test` 通过 32 项 Vitest 和 19 项 Node 测试，`npm run build`、`node tests/ui.mjs`、Rust `cargo check --locked` 和 `cargo test --locked`（4 项）通过。未安装、打包或发布。
+
 ## 回归步骤
 
 1. 运行 `npm ci`、`npm test`、`cargo test --manifest-path src-tauri/Cargo.toml`。
