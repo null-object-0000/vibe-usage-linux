@@ -349,13 +349,15 @@ function App() {
     setDraft(html);
   };
   const [watch, follow] = useState(false);
+  const [followId, setFollowId] = useState("");
   useEffect(() => {
     let latest = 0;
     const load = () => {
       const n = ++latest;
       loadSkin()
-        .then((html) => {
+        .then(({ html, followId }) => {
           if (n !== latest) return;
+          setFollowId(followId);
           setSkin(html);
           if (settings && !dirty.current) setDraft(html);
         })
@@ -366,48 +368,54 @@ function App() {
       if (e.key === "skinRevision") load();
     };
     window.addEventListener("storage", receive);
-    if (settings)
-      return () => {
-        latest++;
-        window.removeEventListener("storage", receive);
-      };
-    let reading = false;
-    const timer = setInterval(async () => {
-      if (reading || !sessionStorage.getItem("followActive")) return;
-      reading = true;
-      const version = latest;
-      try {
-        const html = await watchedSkin(await call<SkinRead>("activeSkin"));
-        if (
-          version === latest &&
-          html &&
-          sessionStorage.getItem("followActive")
-        ) {
-          await applySkin(html);
-          setSkin(html);
-        }
-      } catch {
-        if (version === latest)
-          fail("无法更新皮肤，保留最近一次内容，请检查文件和模块路径");
-      } finally {
-        reading = false;
-      }
-    }, 1200);
-    const off = listen<boolean>("skin-watch", (e) => {
-      if (e.payload) sessionStorage.setItem("followActive", "1");
-      else sessionStorage.removeItem("followActive");
-    });
     return () => {
       latest++;
       window.removeEventListener("storage", receive);
-      clearInterval(timer);
-      void off.then((f) => f());
     };
   }, []);
-  async function activate(html: string) {
+  useEffect(() => {
+    if (settings || !followId) return;
+    const warning =
+      "无法更新皮肤，已保留上次内容。请检查文件，或在外观设置中重新选择。";
+    let stopped = false,
+      reading = false,
+      warned = false;
+    const refresh = async () => {
+      if (stopped || reading) return;
+      reading = true;
+      try {
+        const html = await watchedSkin(
+          await call<SkinRead>("activeSkin", followId),
+        );
+        if (stopped || !html) return;
+        const changed = await applySkin(html, followId, true);
+        if (stopped) return;
+        if (changed) setSkin(html);
+        if (warned) fail((previous) => (previous === warning ? "" : previous));
+        warned = false;
+      } catch {
+        if (!stopped && !warned) {
+          fail(warning);
+          warned = true;
+        }
+      } finally {
+        reading = false;
+      }
+    };
+    void refresh();
+    const timer = setInterval(refresh, 1200);
+    return () => {
+      stopped = true;
+      if (warned) fail((previous) => (previous === warning ? "" : previous));
+      clearInterval(timer);
+    };
+  }, [followId]);
+  async function activate(html: string, tracking = watch) {
     try {
-      await applySkin(html);
-      await call("followSkin", !!html && watch);
+      const id = html && tracking ? crypto.randomUUID() : "";
+      await call("followSkin", id || false);
+      await applySkin(html, id);
+      setFollowId(id);
       setSkin(html);
       if (html) setSettings(false);
       else {
@@ -675,7 +683,8 @@ function App() {
     });
     const native = listen("native", () => {
       setSkin("");
-      sessionStorage.removeItem("followActive");
+      setFollowId("");
+      follow(false);
       if (!settings) void applySkin("").catch(() => fail("恢复失败"));
     });
     const hide = (e: KeyboardEvent) => {
@@ -1004,6 +1013,11 @@ function App() {
               >
                 {watch ? "应用并跟随文件更新" : "应用皮肤"}
               </button>
+              {followId && (
+                <button onClick={() => activate(skin, false)}>
+                  停止跟随并保留当前皮肤
+                </button>
+              )}
               <button onClick={() => activate("")}>恢复原生面板</button>
             </section>
             <section>

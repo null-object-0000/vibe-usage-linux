@@ -120,3 +120,29 @@ it("collects module entries under the manifest root without including sibling fi
   expect(pkg.modules?.files["other.js"]).toBeUndefined();
   expect(pkg.modules?.files["views/b.js"]).toContain("export");
 });
+it("ignores Finder metadata and preserves versioned SVG fragments", () => {
+  const pkg = unpack(
+    zipSync({
+      "__MACOSX/manifest.json": strToU8("bad"),
+      "theme/manifest.json": strToU8("{}"),
+      "theme/index.html": strToU8('<img src="logo.svg?v=2#mark">'),
+      "theme/logo.svg": strToU8("<svg/>"),
+    }),
+  );
+  expect(pkg.html).toContain("data:image/svg+xml;base64,PHN2Zy8+#mark");
+});
+it("limits resources separately and rejects conflicting directory prefixes", () => {
+  const contents = Object.fromEntries(
+    Array.from({ length: 199 }, (_, i) => [i + ".txt", new Uint8Array()]),
+  );
+  const pack = (files: Record<string, Uint8Array>) =>
+    unpack(zipSync({ "index.html": strToU8("ok"), ...files }));
+  expect(pack(contents).html).toContain("ok");
+  expect(() => pack({ ...contents, "extra.js": new Uint8Array() })).toThrow(
+    /200/,
+  );
+  for (const path of ["CSS/b.css", "css"])
+    expect(() =>
+      pack({ "css/a.css": new Uint8Array(), [path]: new Uint8Array() }),
+    ).toThrow(/冲突/);
+});

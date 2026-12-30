@@ -466,6 +466,7 @@ export function Skin(props: Props) {
   if (needsFonts && !faces) return <div role="status">加载皮肤…</div>;
   return (
     <iframe
+      key={props.html}
       ref={ref}
       sandbox="allow-scripts"
       title="自定义皮肤"

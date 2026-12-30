@@ -62,14 +62,19 @@ const mime: Record<string, string> = {
   woff: "font/woff",
 };
 function validate() {
-  const paths = new Set<string>();
-  let total = 0;
+  const paths = new Map<
+    string,
+    { name: string; dir: boolean; explicit: boolean }
+  >();
+  let total = 0,
+    entries = 0,
+    resources = 0;
   return (name: string, size: number) => {
-    const key = name.normalize("NFC").toLowerCase();
     if (
-      paths.has(key) ||
-      paths.size >= 2000 ||
+      ++entries > 2000 ||
       !name ||
+      new TextEncoder().encode(name).length >= 4096 ||
+      name.split("/").length > 34 ||
       /^(?:\/|[A-Za-z]:)|[\\\x00]|(^|\/)\.\.?(\/|$)|\/\//.test(name) ||
       name
         .split("/")
@@ -77,11 +82,37 @@ function validate() {
           ["__proto__", "constructor", "prototype"].includes(part),
         ) ||
       !Number.isSafeInteger(size) ||
-      size < 0 ||
-      (total += size) > packageLimit
+      size < 0
     )
       throw Error("皮肤包路径、数量或大小不符合要求");
-    paths.add(key);
+    const parts = name.replace(/\/$/, "").split("/");
+    if (
+      parts.some(
+        (p) => p.startsWith(".") || p === "__MACOSX" || p === "node_modules",
+      )
+    )
+      return false;
+    const directory = name.endsWith("/");
+    if (!directory && (++resources > 200 || (total += size) > packageLimit))
+      throw Error("皮肤包资源数量超过 200 个或大小超过 5 MiB");
+    let prefix = "";
+    for (const [i, part] of parts.entries()) {
+      prefix += (i ? "/" : "") + part;
+      const key = prefix.normalize("NFC").toLowerCase();
+      const prev = paths.get(key),
+        explicit = i === parts.length - 1,
+        dir = directory || !explicit;
+      if (
+        prev &&
+        (prev.name !== prefix ||
+          !prev.dir ||
+          !dir ||
+          (prev.explicit && explicit))
+      )
+        throw Error("皮肤包路径冲突");
+      if (!prev || explicit) paths.set(key, { name: prefix, dir, explicit });
+    }
+    return !directory;
   };
 }
 export function unpack(bytes: Uint8Array) {
@@ -90,8 +121,7 @@ export function unpack(bytes: Uint8Array) {
   return assemble(
     unzipSync(bytes, {
       filter: (f) => {
-        check(f.name, f.originalSize);
-        return !f.name.endsWith("/");
+        return check(f.name, f.originalSize);
       },
     }),
   );
@@ -101,15 +131,16 @@ export async function folder(files: File[]) {
     sources: Record<string, Uint8Array> = Object.create(null);
   for (const file of files) {
     const path = file.webkitRelativePath.split("/").slice(1).join("/");
-    if (path.split("/").some((x) => x.startsWith("."))) continue;
-    check(path, file.size);
+    if (!check(path, file.size)) continue;
     sources[path] = new Uint8Array(await file.arrayBuffer());
   }
   return assemble(sources);
 }
 function assemble(files: Record<string, Uint8Array>) {
   const names = Object.keys(files);
-  const manifest = names.find((k) => /^(?:[^/]+\/)?manifest\.json$/.test(k));
+  const manifest = Object.hasOwn(files, "manifest.json")
+    ? "manifest.json"
+    : names.find((k) => /^(?:[^/]+\/)?manifest\.json$/.test(k));
   const root = manifest?.slice(0, -13) ?? "";
   const meta = manifest ? JSON.parse(strFromU8(files[manifest])) : {};
   if (meta.interfaceVersion !== undefined && meta.interfaceVersion !== 1)
@@ -148,11 +179,13 @@ function assemble(files: Record<string, Uint8Array>) {
     let raw = "";
     for (let i = 0; i < bytes.length; i += 8192)
       raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
-    return "data:" + type + ";base64," + btoa(raw);
+    return (
+      "data:" + type + ";base64," + btoa(raw) + (path.match(/#.*$/)?.[0] ?? "")
+    );
   }
   function inline(text: string, from: string) {
     return text.replace(
-      /(url\(\s*["']?|<img\b[^>]*?\bsrc=["'])([^"'():<>]+\.(?:png|jpe?g|gif|svg|webp|ttf|otf|woff2?))(?=["')])/gi,
+      /(url\(\s*["']?|<img\b[^>]*?\bsrc=["'])([^"'():<>]+\.(?:png|jpe?g|gif|svg|webp|ttf|otf|woff2?)(?:[?#][^"'()<>\s]*)?)(?=["')])/gi,
       (_, prefix, path) => prefix + data(path, from),
     );
   }
@@ -272,7 +305,7 @@ export async function watchedSkin(raw: SkinRead) {
     sources: Record<string, Uint8Array> = Object.create(null);
   for (const [key, base64] of Object.entries(raw)) {
     const bytes = atob(base64);
-    check(key, bytes.length);
+    if (!check(key, bytes.length)) continue;
     sources[key] = Uint8Array.from(bytes, (c) => c.charCodeAt(0));
   }
   return (await materialize(assemble(sources))).html;

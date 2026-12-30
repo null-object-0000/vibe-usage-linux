@@ -23,7 +23,7 @@ struct Watch {
     last: Index,
 }
 static WATCH: Mutex<Option<Watch>> = Mutex::new(None);
-static ACTIVE: Mutex<Option<Watch>> = Mutex::new(None);
+static ACTIVE: Mutex<Option<(String, Watch)>> = Mutex::new(None);
 
 fn open(path: &Path, dir: bool) -> io::Result<File> {
     OpenOptions::new()
@@ -59,7 +59,7 @@ fn scan(
             return Err(invalid());
         }
         let name = item.file_name().into_string().map_err(|_| invalid())?;
-        if name.starts_with('.') {
+        if name.starts_with('.') || name == "__MACOSX" || name == "node_modules" {
             continue;
         }
         let key = format!("{prefix}{name}");
@@ -78,7 +78,7 @@ fn scan(
             }
             *total += meta.len();
             let extension = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-            if name == "manifest.json"
+            if matches!(extension.as_str(), "json" | "txt" | "md")
                 || matches!(
                     extension.as_str(),
                     "html"
@@ -98,6 +98,9 @@ fn scan(
                         | "otf"
                 )
             {
+                if index.len() >= 200 {
+                    return Err(invalid());
+                }
                 index.insert(key, stamp(&meta));
             }
         }
@@ -217,15 +220,106 @@ pub fn choose(window: &tauri::WebviewWindow, directory: bool) -> Result<(), Stri
         .map_err(|_| "无法打开皮肤")?;
     Ok(())
 }
-pub fn activate(on: bool) {
-    *ACTIVE.lock().unwrap() = if on {
-        WATCH.lock().unwrap().clone()
-    } else {
-        None
-    };
+// Only the native chooser can create a bookmark. The webview holds a generation
+// id, never a filesystem path. Reopen the same directory, not a replacement at
+// its old name. Individual files may be atomically replaced by an editor.
+fn remember(file: &Path, id: &str, watch: &Watch) -> io::Result<()> {
+    let dir = fs::read_link(anchored(&watch.root))?;
+    let meta = watch.root.metadata()?;
+    let data = serde_json::json!([
+        id,
+        dir.to_str().ok_or_else(invalid)?,
+        meta.dev(),
+        meta.ino(),
+        watch.single
+    ]);
+    fs::create_dir_all(file.parent().ok_or_else(invalid)?)?;
+    let temp = file.with_extension(format!("{}.tmp", std::process::id()));
+    let mut out = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&temp)?;
+    let result = (|| {
+        serde_json::to_writer(&mut out, &data)?;
+        out.sync_all()?;
+        fs::rename(&temp, file)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
 }
-pub fn read(active: bool) -> Result<Value, String> {
-    let mut guard = if active { ACTIVE.lock() } else { WATCH.lock() }.unwrap();
+fn restore(file: &Path, id: &str) -> io::Result<Watch> {
+    let input = open(file, false)?;
+    let meta = input.metadata()?;
+    if !meta.is_file()
+        || meta.nlink() != 1
+        || meta.mode() & 0o077 != 0
+        || meta.uid() != unsafe { libc::geteuid() }
+    {
+        return Err(invalid());
+    }
+    let (saved, dir, dev, ino, single): (String, PathBuf, u64, u64, Option<String>) =
+        serde_json::from_reader(input.take(32768)).map_err(|_| invalid())?;
+    if saved != id
+        || !dir.is_absolute()
+        || single
+            .as_ref()
+            .is_some_and(|s| Path::new(s).file_name() != Some(s.as_ref()))
+    {
+        return Err(invalid());
+    }
+    let root = open(&dir, true)?;
+    let m = root.metadata()?;
+    if (m.dev(), m.ino()) != (dev, ino) {
+        return Err(invalid());
+    }
+    Ok(Watch {
+        root: Arc::new(root),
+        single,
+        last: Index::new(),
+    })
+}
+fn bookmark(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    use tauri::Manager;
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("skin-follow.json"))
+}
+pub fn activate(app: &tauri::AppHandle, id: Option<&str>) -> Result<(), String> {
+    let path = bookmark(app)?;
+    let mut active = ACTIVE.lock().unwrap();
+    if let Some(id) = id {
+        let watch = WATCH.lock().unwrap().clone().ok_or("请重新选择皮肤文件")?;
+        remember(&path, id, &watch).map_err(|_| "无法保存皮肤跟随设置")?;
+        *active = Some((id.to_owned(), watch));
+    } else {
+        *active = None;
+        if let Err(e) = fs::remove_file(path) {
+            if e.kind() != io::ErrorKind::NotFound {
+                return Err(e.to_string());
+            }
+        }
+    }
+    Ok(())
+}
+pub fn read_active(app: &tauri::AppHandle, id: &str) -> Result<Value, String> {
+    let mut active = ACTIVE.lock().unwrap();
+    if active.is_none() {
+        let watch = restore(&bookmark(app)?, id).map_err(|_| "请重新选择原皮肤文件或目录")?;
+        *active = Some((id.to_owned(), watch));
+    }
+    let (current, watch) = active.as_mut().unwrap();
+    if current != id {
+        return Ok(Value::Null);
+    }
+    watch.read().map_err(|_| "无法读取皮肤文件".into())
+}
+pub fn read() -> Result<Value, String> {
+    let mut guard = WATCH.lock().unwrap();
     let Some(watch) = guard.as_mut() else {
         return Ok(Value::Null);
     };
@@ -236,6 +330,39 @@ pub fn read(active: bool) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn restores_only_the_selected_directory_and_generation() {
+        let base = std::env::temp_dir().join(format!(
+            "vul-restore-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let dir = base.join("skin");
+        fs::create_dir_all(&dir).unwrap();
+        let page = dir.join("index.html");
+        let file = base.join("watch.json");
+        fs::write(&page, "one").unwrap();
+        remember(&file, "a", &Watch::new(page.clone(), false).unwrap()).unwrap();
+        fs::write(dir.join("temp"), "two").unwrap();
+        fs::rename(dir.join("temp"), &page).unwrap();
+        let mut w = restore(&file, "a").unwrap();
+        assert_eq!(w.read().unwrap(), "two");
+        assert!(w.read().unwrap().is_null());
+        remember(&file, "b", &Watch::new(dir.clone(), true).unwrap()).unwrap();
+        assert!(restore(&file, "a").is_err());
+        assert!(restore(&file, "b").unwrap().read().unwrap().is_object());
+        fs::rename(&dir, base.join("original")).unwrap();
+        fs::create_dir(&dir).unwrap();
+        assert!(restore(&file, "b").is_err());
+        fs::remove_dir(&dir).unwrap();
+        std::os::unix::fs::symlink(base.join("original"), &dir).unwrap();
+        assert!(restore(&file, "b").is_err());
+        fs::remove_dir_all(base).unwrap();
+    }
+
     #[test]
     fn follows_nested_changes_without_following_links() {
         let root = std::env::temp_dir().join(format!(

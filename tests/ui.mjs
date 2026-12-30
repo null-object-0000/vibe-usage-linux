@@ -141,6 +141,20 @@ try {
                                   }
                                 : false,
             };
+            const api = window.__TAURI_INTERNALS__;
+            const invoke = api.invoke;
+            api.invoke = (cmd, args) => {
+              if (args?.action === "chooseSkin")
+                return Promise.resolve("<p>draft-watch</p>");
+              if (args?.action === "followSkin")
+                localStorage.setItem("testGeneration", args.payload || "");
+              if (
+                args?.action === "activeSkin" &&
+                args.payload === localStorage.getItem("testGeneration")
+              )
+                return Promise.resolve("<p>live-watch</p>");
+              return invoke(cmd, args);
+            };
           },
           { label, classic },
         );
@@ -486,6 +500,75 @@ try {
                 document
                   .querySelector("textarea")
                   ?.value.includes("renderCost"),
+              );
+              await p
+                .getByText("跟随皮肤目录更新草稿…", { exact: true })
+                .click();
+              await p.getByText("应用并跟随文件更新", { exact: true }).click();
+              await p
+                .getByText("停止跟随并保留当前皮肤", { exact: true })
+                .waitFor();
+              await p.evaluate(() => sessionStorage.clear());
+              await p.goto("http://localhost/index.html?testSkin");
+              await p.frameLocator("iframe").getByText("live-watch").waitFor();
+              if (colorScheme === "dark") {
+                // Simulate another window replacing the active generation while
+                // the main panel is still polling the previous watch.
+                await p.evaluate(async () => {
+                  const api = window.__TAURI_INTERNALS__,
+                    original = api.invoke;
+                  let reads = 0;
+                  api.invoke = (cmd, args) => {
+                    if (args?.action !== "activeSkin")
+                      return original(cmd, args);
+                    if (++reads === 2) window.staleReadFinished = true;
+                    return Promise.resolve("<p>obsolete</p>");
+                  };
+                  await new Promise((resolve, reject) => {
+                    const open = indexedDB.open("vul-active");
+                    open.onsuccess = () => {
+                      const tx = open.result.transaction("skin", "readwrite");
+                      tx.objectStore("skin").put(
+                        { html: "<p>live-watch</p>", followId: "replacement" },
+                        "current",
+                      );
+                      tx.oncomplete = () => {
+                        open.result.close();
+                        resolve();
+                      };
+                      tx.onabort = () => reject(tx.error);
+                    };
+                  });
+                });
+                await p.waitForFunction(() => window.staleReadFinished, null, {
+                  timeout: 5000,
+                });
+                assert.equal(
+                  await p
+                    .frameLocator("iframe")
+                    .getByText("live-watch")
+                    .count(),
+                  1,
+                );
+              }
+              await p.goto("http://localhost/index.html");
+              await p
+                .getByRole("button", { name: "外观", exact: true })
+                .click();
+              await p
+                .getByText("停止跟随并保留当前皮肤", { exact: true })
+                .click();
+              await p
+                .getByText("停止跟随并保留当前皮肤", { exact: true })
+                .waitFor({ state: "detached" });
+              await p.reload();
+              await p
+                .getByRole("button", { name: "外观", exact: true })
+                .click();
+              await p.waitForFunction(() =>
+                document
+                  .querySelector("textarea")
+                  ?.value.includes("live-watch"),
               );
               await p
                 .getByRole("button", { name: "恢复原生面板", exact: true })

@@ -53,22 +53,24 @@ async fn desktop(
                     .map_err(|e| e.to_string())?
                     .map_err(|e| e.to_string())??;
             }
-            return tauri::async_runtime::spawn_blocking(|| skin_file::read(false))
+            return tauri::async_runtime::spawn_blocking(skin_file::read)
                 .await
                 .map_err(|e| e.to_string())?;
         }
         "followSkin" if window.label() == "settings" => {
-            use tauri::Emitter;
-            let follow = payload == true;
-            skin_file::activate(follow);
-            app.emit_to("main", "skin-watch", follow)
-                .map_err(|e| e.to_string())?;
+            tauri::async_runtime::spawn_blocking(move || {
+                skin_file::activate(&app, payload.as_str())
+            })
+            .await
+            .map_err(|e| e.to_string())??;
             return Ok(true.into());
         }
         "activeSkin" if window.label() == "main" => {
-            return tauri::async_runtime::spawn_blocking(|| skin_file::read(true))
-                .await
-                .map_err(|e| e.to_string())?
+            return tauri::async_runtime::spawn_blocking(move || {
+                skin_file::read_active(&app, payload.as_str().ok_or("未指定皮肤")?)
+            })
+            .await
+            .map_err(|e| e.to_string())?
         }
         "settings" => {
             open_settings(&app, payload.as_u64().filter(|x| *x < 7).unwrap_or(0))?;
@@ -217,7 +219,7 @@ fn main() {
                     }
                     "native" => {
                         use tauri::Emitter;
-                        skin_file::activate(false);
+                        let _ = skin_file::activate(app, None);
                         let _ = app.emit("native", ());
                         show(app);
                     }
