@@ -17,12 +17,18 @@ import { Skin } from "./Skin";
 import { call, names, preference, stamp, type Quota } from "./api";
 
 function Chart({
+  span,
+  rolling,
+  since,
   display,
   classic,
   points,
   index,
   hourly,
 }: {
+  span: ReturnType<typeof range>;
+  rolling: boolean;
+  since?: string;
   display: (n: number, i: number, exact?: boolean) => string;
   classic: boolean;
   points: [number, number[]][];
@@ -31,21 +37,31 @@ function Chart({
 }) {
   const [cursor, set] = useState<number>();
   const peak = Math.max(...points.map((p) => p[1][index]), 0);
-  const xy = points.map(([, v], i) => [
-    points.length === 1 ? 220 : (i * 440) / (points.length - 1),
+  const end = (i: number) => points[i + 1]?.[0] ?? span.to;
+  const known = (i: number) =>
+    index !== 3 || !since || Date.parse(since) < end(i);
+  const xy = points.map(([t, v], i) => [
+    classic
+      ? ((i + 0.5) * 440) / points.length
+      : i === points.length - 1
+        ? 440
+        : (440 * ((Math.max(t, span.from) + end(i)) / 2 - span.from)) /
+          Math.max(1, span.to - span.from),
     120 - (v[index] / (peak || 1)) * 107,
   ]);
-  const path = xy
+  const curve = xy.filter((_, j) => known(j));
+  if (known(0) && curve.length) curve.unshift([0, rolling ? curve[0][1] : 120]);
+  const path = curve
     .map(([x, y], i) => {
       if (!i) return "M" + x + " " + y;
-      const [a, b] = xy[i - 1],
+      const [a, b] = curve[i - 1],
         dx = (x - a) / 3;
       const slope = (j: number) => {
-        const l = xy[j - 1],
-          r = xy[j + 1];
+        const l = curve[j - 1],
+          r = curve[j + 1];
         if (!l || !r) return 0;
-        const left = xy[j][1] - l[1],
-          right = r[1] - xy[j][1];
+        const left = curve[j][1] - l[1],
+          right = r[1] - curve[j][1];
         return left * right > 0 ? (2 * left * right) / (left + right) / 3 : 0;
       };
       return (
@@ -65,6 +81,29 @@ function Chart({
     })
     .join(" ");
   const i = Math.min(cursor ?? xy.length - 1, xy.length - 1);
+  const values = points[i][1];
+  const rows = !known(i)
+    ? []
+    : index === 1
+      ? [
+          ["总 Token", display(values[1], 1)],
+          ["输出", display(values[5], 1)],
+          ["输入", display(values[4], 1)],
+          ["缓存", display(values[2], 1)],
+        ]
+      : index === 3
+        ? [
+            ["活跃", format(values[3], 3, true)],
+            ...(values[6] > 0
+              ? [
+                  ["AI 工时", format(values[6], 3, true)],
+                  ...(values[3] > 0
+                    ? [["平均并行", (values[6] / values[3]).toFixed(1)]]
+                    : []),
+                ]
+              : []),
+          ]
+        : [];
   const label = (t: number) =>
     new Date(t).toLocaleString(
       "zh-CN",
@@ -78,21 +117,46 @@ function Chart({
       onMouseLeave={() => set(undefined)}
       onMouseMove={(e) => {
         const r = e.currentTarget.getBoundingClientRect();
+        const x = (440 * (e.clientX - r.left)) / r.width;
         set(
-          Math.max(
+          xy.reduce(
+            (best, p, j) =>
+              Math.abs(p[0] - x) < Math.abs(xy[best][0] - x) ? j : best,
             0,
-            Math.round(((e.clientX - r.left) / r.width) * (xy.length - 1)),
           ),
         );
       }}
+      onWheel={() => set(undefined)}
     >
-      <small>
-        {cursor === undefined
-          ? display(peak, index)
-          : stamp(points[i][0]) +
-            " · " +
-            display(points[i][1][index], index, true)}
-      </small>
+      <small>{display(peak, index)}</small>
+      {cursor !== undefined && (
+        <div
+          className={"chart-readout" + (rows.length ? " table" : "")}
+          style={{
+            left: "clamp(82px, " + xy[i][0] / 4.4 + "%, 100% - 82px)",
+            top: Math.max(
+              0,
+              xy[i][1] - (rows.length ? rows.length * 16 + 29 : 20),
+            ),
+          }}
+        >
+          <span>
+            {hourly
+              ? stamp(Math.max(points[i][0], span.from))
+              : label(points[i][0])}
+          </span>
+          {rows.length ? (
+            rows.map(([k, v]) => (
+              <div className="row" key={k}>
+                <span>{k}</span>
+                <b>{v}</b>
+              </div>
+            ))
+          ) : (
+            <b>{known(i) ? display(values[index], index) : "—"}</b>
+          )}
+        </div>
+      )}
       <svg viewBox="0 0 440 125" preserveAspectRatio="none">
         <defs>
           <linearGradient id="fade" x2="0" y2="1">
@@ -109,37 +173,50 @@ function Chart({
             strokeDasharray="3 4"
           />
         ))}
-        {classic ? (
-          xy.map(([x, y], j) => (
-            <rect
-              key={j}
-              x={x - 170 / xy.length}
-              y={y}
-              width={340 / xy.length}
-              height={Math.max(1, 120 - y)}
-              rx="2"
-              fill="currentColor"
-              opacity={i === j ? 1 : 0.62}
-            />
-          ))
-        ) : (
-          <>
-            <path d={path + " L440 120H0Z"} fill="url(#fade)" />
-            <path
-              d={path}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.25"
-              strokeLinejoin="round"
-            />
-            <path
-              d={"M" + xy[i][0] + " 0V120"}
-              stroke="currentColor"
-              opacity={cursor === undefined ? 0 : 0.28}
-            />
-            <circle cx={xy[i][0]} cy={xy[i][1]} r="3" fill="currentColor" />
-          </>
-        )}
+        {classic
+          ? xy.map(
+              ([x, y], j) =>
+                known(j) && (
+                  <rect
+                    key={j}
+                    x={x - 170 / xy.length}
+                    y={y}
+                    width={340 / xy.length}
+                    height={Math.max(1, 120 - y)}
+                    rx="2"
+                    fill="currentColor"
+                    opacity={i === j ? 1 : 0.62}
+                  />
+                ),
+            )
+          : curve.length > 0 && (
+              <>
+                <path
+                  d={path + " L440 120H" + curve[0][0] + "Z"}
+                  fill="url(#fade)"
+                />
+                <path
+                  d={path}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.25"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d={"M" + xy[i][0] + " 0V120"}
+                  stroke="currentColor"
+                  opacity={cursor === undefined ? 0 : 0.28}
+                />
+                {known(i) && (
+                  <circle
+                    cx={xy[i][0]}
+                    cy={xy[i][1]}
+                    r={cursor === undefined ? 3 : 4}
+                    fill="currentColor"
+                  />
+                )}
+              </>
+            )}
       </svg>
       <div className="row">
         {[0, 0.33, 0.66, 1].map((p) => (
@@ -292,6 +369,39 @@ export function Dashboard({
       : d === "model"
         ? data?.names?.models?.[v]
         : null) ?? v;
+  useEffect(() => restore(false), [skin]);
+  if (skin && !native && stats && data && report)
+    return (
+      <div className="skin-host">
+        <Skin
+          key={data.scope}
+          data={data}
+          filters={report!.filters}
+          change={change}
+          setDates={setDates}
+          preview={preview}
+          onAction={onAction}
+          used={used}
+          sync={sync}
+          scope={data.scope ?? ""}
+          html={skin}
+          period={report!.period}
+          stats={stats}
+          activity={data.activity}
+          span={report!.span}
+          quotas={quotas}
+          setPeriod={periodSet}
+          restore={() => restore(true)}
+        />
+
+        {!preview && (
+          <button className="skin-restore" onClick={() => restore(true)}>
+            显示原生面板
+          </button>
+        )}
+        {error && <div role="alert">{error} · 显示上次读取的数据</div>}
+      </div>
+    );
   return (
     <section>
       <div className="row">
@@ -447,79 +557,71 @@ export function Dashboard({
       )}
       {stats && data ? (
         <>
-          {skin && !native ? (
-            <>
-              <Skin
-                key={data.scope}
-                data={data}
-                filters={report!.filters}
-                change={change}
-                setDates={setDates}
-                preview={preview}
-                onAction={onAction}
-                used={used}
-                sync={sync}
-                scope={data.scope ?? ""}
-                html={skin}
-                period={report!.period}
-                stats={stats}
-                activity={data.activity}
-                span={report!.span}
-                quotas={quotas}
-                setPeriod={periodSet}
-                restore={() => restore(true)}
-              />
-              {!preview && (
-                <button onClick={() => restore(true)}>显示原生面板</button>
-              )}
-            </>
+          <div className="metrics">
+            {metrics.map((m, i) => (
+              <button
+                key={m}
+                aria-pressed={metric === i}
+                title={classic ? format(stats.totals[i], i, true) : undefined}
+                onClick={() => {
+                  if (classic) setExact(metric === i && !exact);
+                  else {
+                    if (metric === i && i === 0) yuan(!cny);
+                    if (metric === i && i === 1) wan(!chinese);
+                    if (!preview)
+                      localStorage.setItem(
+                        "recentUsageMetric",
+                        JSON.stringify(m),
+                      );
+                  }
+                  select(i);
+                  if (i < 2) cost(i === 0);
+                }}
+              >
+                {m}
+                <strong className={metric === i && exact ? "precise" : ""}>
+                  {metric === i && exact ? (
+                    format(stats.totals[i], i, true)
+                  ) : (
+                    <Figure value={display(stats.totals[i], i)} />
+                  )}
+                </strong>
+                {!classic && i === metric && i !== 3 && (
+                  <span className="figure-hint">
+                    {i === 0
+                      ? display(stats.totals[i], i)
+                      : format(stats.totals[i], i, true)}{" "}
+                    <span>
+                      {i === 0
+                        ? cny
+                          ? "点一下换成美元"
+                          : "点一下换成人民币"
+                        : i === 1
+                          ? chinese
+                            ? "点一下换成 M、B"
+                            : "点一下换成万、亿"
+                          : ""}
+                    </span>
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+          {filters.model && <small>活跃时长和 AI 工时不按模型过滤</small>}
+          {metric === 3 && !data.activity ? (
+            <p>未能读取活跃时长</p>
           ) : (
-            <>
-              <div className="metrics">
-                {metrics.map((m, i) => (
-                  <button
-                    key={m}
-                    aria-pressed={metric === i}
-                    title={format(stats.totals[i], i, true)}
-                    onClick={() => {
-                      if (classic) setExact(metric === i && !exact);
-                      else {
-                        if (metric === i && i === 0) yuan(!cny);
-                        if (metric === i && i === 1) wan(!chinese);
-                        if (!preview)
-                          localStorage.setItem(
-                            "recentUsageMetric",
-                            JSON.stringify(m),
-                          );
-                      }
-                      select(i);
-                      if (i < 2) cost(i === 0);
-                    }}
-                  >
-                    {m}
-                    <strong className={metric === i && exact ? "precise" : ""}>
-                      {metric === i && exact ? (
-                        format(stats.totals[i], i, true)
-                      ) : (
-                        <Figure value={display(stats.totals[i], i)} />
-                      )}
-                    </strong>
-                  </button>
-                ))}
-              </div>
-              {filters.model && <small>活跃时长和 AI 工时不按模型过滤</small>}
-              {metric === 3 && !data.activity ? (
-                <p>未能读取活跃时长</p>
-              ) : (
-                <Chart
-                  display={display}
-                  classic={classic}
-                  points={stats.points}
-                  hourly={report!.span.hourly}
-                  index={metric}
-                />
-              )}
-            </>
+            <Chart
+              key={metric}
+              span={report!.span}
+              rolling={period === "24H"}
+              since={data.activity?.since}
+              display={display}
+              classic={classic}
+              points={stats.points}
+              hourly={report!.span.hourly}
+              index={metric}
+            />
           )}
           <details>
             <summary>详情</summary>

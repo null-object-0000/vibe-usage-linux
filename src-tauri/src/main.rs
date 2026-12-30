@@ -14,6 +14,21 @@ async fn desktop(
     action: String,
     payload: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    if action == "fit" && matches!(window.label(), "main" | "preview") {
+        let skin = payload["skin"] == true;
+        let height = payload["height"]
+            .as_u64()
+            .unwrap_or(606)
+            .clamp(if skin { 80 } else { 320 }, 1600);
+        let width = payload["width"]
+            .as_u64()
+            .unwrap_or(520)
+            .clamp(if skin { 320 } else { 420 }, if skin { 720 } else { 1200 });
+        window
+            .set_size(tauri::LogicalSize::new(width as f64, height as f64))
+            .map_err(|e| e.to_string())?;
+        return Ok(true.into());
+    }
     if window.label() == "preview" {
         return match action.as_str() {
             "previewData" => Ok(PREVIEW.lock().unwrap().clone().unwrap_or_default()),
@@ -30,7 +45,7 @@ async fn desktop(
             if action == "chooseSkin" {
                 let (tx, rx) = std::sync::mpsc::channel();
                 app.run_on_main_thread(move || {
-                    let _ = tx.send(skin_file::choose(&window));
+                    let _ = tx.send(skin_file::choose(&window, payload == "folder"));
                 })
                 .map_err(|e| e.to_string())?;
                 tauri::async_runtime::spawn_blocking(move || rx.recv())
@@ -38,7 +53,9 @@ async fn desktop(
                     .map_err(|e| e.to_string())?
                     .map_err(|e| e.to_string())??;
             }
-            return Ok(serde_json::json!(skin_file::read(false)?));
+            return tauri::async_runtime::spawn_blocking(|| skin_file::read(false))
+                .await
+                .map_err(|e| e.to_string())?;
         }
         "followSkin" if window.label() == "settings" => {
             use tauri::Emitter;
@@ -49,7 +66,9 @@ async fn desktop(
             return Ok(true.into());
         }
         "activeSkin" if window.label() == "main" => {
-            return Ok(serde_json::json!(skin_file::read(true)?))
+            return tauri::async_runtime::spawn_blocking(|| skin_file::read(true))
+                .await
+                .map_err(|e| e.to_string())?
         }
         "settings" => {
             open_settings(&app, payload.as_u64().filter(|x| *x < 7).unwrap_or(0))?;
@@ -64,14 +83,6 @@ async fn desktop(
             app.get_webview_window("main")
                 .ok_or("找不到面板")?
                 .set_skip_taskbar(payload == false)
-                .map_err(|e| e.to_string())?;
-            return Ok(true.into());
-        }
-        "fit" if window.label() == "main" => {
-            let height = payload["height"].as_u64().unwrap_or(606).clamp(320, 1600);
-            let width = payload["width"].as_u64().unwrap_or(520).clamp(420, 1200);
-            window
-                .set_size(tauri::LogicalSize::new(width as f64, height as f64))
                 .map_err(|e| e.to_string())?;
             return Ok(true.into());
         }

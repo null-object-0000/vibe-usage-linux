@@ -1,3 +1,4 @@
+import { watchedSkin, type SkinRead } from "./packages";
 import { applySkin, loadSkin } from "./activeSkin";
 import { alertFor, pace, remainder, quotaMessage } from "./pace";
 import { Sources } from "./Sources";
@@ -262,7 +263,12 @@ function App() {
   const [more, expand] = useState(false),
     [classic, style] = useState(() => preference("classic", false));
   const [skin, setSkin] = useState(() => preference("skin", ""));
-  const [draft, edit] = useState(skin);
+  const [draft, setDraft] = useState(skin);
+  const dirty = useRef(false);
+  const edit = (html: string) => {
+    dirty.current = true;
+    setDraft(html);
+  };
   const [watch, follow] = useState(false);
   useEffect(() => {
     let latest = 0;
@@ -272,7 +278,7 @@ function App() {
         .then((html) => {
           if (n !== latest) return;
           setSkin(html);
-          if (settings) edit(html);
+          if (settings && !dirty.current) setDraft(html);
         })
         .catch(() => fail("无法载入皮肤"));
     };
@@ -289,7 +295,7 @@ function App() {
     const timer = setInterval(async () => {
       if (!sessionStorage.getItem("followActive")) return;
       try {
-        const html = await call<string | null>("activeSkin");
+        const html = watchedSkin(await call<SkinRead>("activeSkin"));
         if (html && sessionStorage.getItem("followActive")) {
           await applySkin(html);
           setSkin(html);
@@ -317,7 +323,8 @@ function App() {
       setSkin(html);
       if (html) setSettings(false);
       else {
-        edit("");
+        dirty.current = false;
+        setDraft("");
         follow(false);
       }
     } catch {
@@ -343,6 +350,21 @@ function App() {
         : id !== "antigravity" &&
           !!s?.products.find((p) => p.id === id)?.detected);
   const selected = order.filter((id) => enabled(id));
+  const activeTab = selected.includes(tab) ? tab : selected[0];
+  const tabs = [...selected, ...order.filter((id) => !enabled(id))];
+  const scrollTarget = useRef(false);
+  function dropTab(from: string, before?: string) {
+    if (!tabs.includes(from) || from === before) return;
+    const next = tabs.filter((id) => id !== from);
+    const position = before
+      ? next.indexOf(before)
+      : enabled(from)
+        ? selected.length - 1
+        : next.length;
+    next.splice(position, 0, from);
+    reorder(next);
+    localStorage.setItem("order", JSON.stringify(next));
+  }
   const focused =
     !classic && selected.length > 1 && selected.includes(subscription)
       ? subscription
@@ -634,6 +656,7 @@ function App() {
     const observer = new ResizeObserver(() => {
       clearTimeout(t);
       t = window.setTimeout(() => {
+        if (root.querySelector(".skin-host")) return;
         const height = Math.min(
           screen.availHeight - 48,
           Math.ceil(root.getBoundingClientRect().height),
@@ -1104,42 +1127,67 @@ function App() {
             </div>
             {classic && (
               <nav className="tabs" aria-label="订阅产品">
-                {[...selected, ...order.filter((id) => !enabled(id))].map(
-                  (id) => (
-                    <button
-                      key={id}
-                      aria-label={names[id]}
-                      draggable
-                      onDragStart={(e) =>
-                        e.dataTransfer.setData("text/plain", id)
-                      }
-                      onDragOver={(e) => e.preventDefault()}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        const from = e.dataTransfer.getData("text/plain");
-                        if (!order.includes(from)) return;
-                        const next = order.filter((x) => x !== from);
-                        next.splice(order.indexOf(id), 0, from);
-                        reorder(next);
-                        localStorage.setItem("order", JSON.stringify(next));
-                      }}
-                      className={enabled(id) ? "" : "dim"}
-                      aria-pressed={tab === id}
-                      onClick={() => {
-                        if (!enabled(id)) return setSettings(true, 2);
-                        setTab(id);
-                        document.getElementById("card-" + id)?.scrollIntoView({
-                          behavior: "smooth",
-                          block: "nearest",
-                          inline: "start",
-                        });
-                      }}
-                    >
-                      <Logo id={id} />
-                      {enabled(id) && !quotas[id]?.meters.length ? " •" : ""}
-                    </button>
-                  ),
+                {activeTab && (
+                  <span
+                    className="tab-marker"
+                    style={{
+                      transform:
+                        "translateX(" +
+                        selected.indexOf(activeTab) * 36 +
+                        "px)",
+                    }}
+                  />
                 )}
+                {tabs.map((id) => (
+                  <button
+                    key={id}
+                    aria-label={names[id]}
+                    draggable
+                    onDragStart={(e) =>
+                      e.dataTransfer.setData("text/plain", id)
+                    }
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      dropTab(e.dataTransfer.getData("text/plain"), id);
+                    }}
+                    className={enabled(id) ? "" : "dim"}
+                    aria-pressed={activeTab === id}
+                    title={
+                      names[id] +
+                      " · " +
+                      (!enabled(id)
+                        ? "未启用"
+                        : quotas[id]?.meters.length
+                          ? "查看额度"
+                          : quotaMessage(quotas[id]))
+                    }
+                    onClick={() => {
+                      if (!enabled(id)) return setSettings(true, 2);
+                      scrollTarget.current = true;
+                      setTab(id);
+                      document.getElementById("card-" + id)?.scrollIntoView({
+                        behavior: matchMedia("(prefers-reduced-motion: reduce)")
+                          .matches
+                          ? "instant"
+                          : "smooth",
+                        block: "nearest",
+                        inline: "start",
+                      });
+                    }}
+                  >
+                    <Logo id={id} />
+                    {enabled(id) && !quotas[id]?.meters.length ? " •" : ""}
+                  </button>
+                ))}
+                <span
+                  className="tab-tail"
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    dropTab(e.dataTransfer.getData("text/plain"));
+                  }}
+                />
                 <button
                   aria-label="订阅配额设置"
                   onClick={() => setSettings(true, 2)}
@@ -1150,12 +1198,16 @@ function App() {
             )}
             <div
               className="providers"
+              onWheel={() => (scrollTarget.current = false)}
+              onPointerDown={() => (scrollTarget.current = false)}
+              onKeyDown={() => (scrollTarget.current = false)}
               onScroll={(e) => {
-                if (!classic) return;
+                if (!classic || scrollTarget.current) return;
                 const el = e.currentTarget;
-                const pos = Math.round(
-                  el.scrollLeft / ((el.clientWidth + 7) / 2),
-                );
+                const pos =
+                  el.scrollLeft + el.clientWidth >= el.scrollWidth - 1
+                    ? selected.length - 1
+                    : Math.round(el.scrollLeft / ((el.clientWidth + 7) / 2));
                 if (selected[pos]) setTab(selected[pos]);
               }}
             >
@@ -1364,8 +1416,7 @@ function Preview() {
     call<{ html: string; quotas: Quota[] }>("previewData").then(set);
   }, []);
   return (
-    <main>
-      <header>皮肤预览 · 不会修改当前皮肤</header>
+    <main className="skin-preview">
       {draft && (
         <Dashboard
           preview

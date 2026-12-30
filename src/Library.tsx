@@ -1,5 +1,11 @@
 import { useState, useEffect } from "react";
-import { unpack, archiveLimit, folder } from "./packages";
+import {
+  watchedSkin,
+  type SkinRead,
+  unpack,
+  archiveLimit,
+  folder,
+} from "./packages";
 import { call } from "./api";
 type Item = { name: string; html: string };
 function library(
@@ -53,7 +59,7 @@ export function Library({
     let active = true;
     const timer = setInterval(async () => {
       try {
-        const data = await call<string | null>("watchSkin");
+        const data = watchedSkin(await call<SkinRead>("watchSkin"));
         if (active && data !== null) edit(data);
       } catch {
         if (active) {
@@ -75,16 +81,32 @@ export function Library({
   return (
     <>
       <p>皮肤库</p>
-      <button
-        onClick={async () =>
-          load({
-            name: "极简",
-            html: await (await fetch("/minimal.html")).text(),
-          })
-        }
-      >
-        极简
-      </button>
+      <nav className="builtins">
+        {[
+          ["minimal", "极简"],
+          ["all-data", "全部数据（开发参考）"],
+          ["template", "新建皮肤"],
+        ].map(([file, title]) => (
+          <button
+            key={file}
+            onClick={async () => {
+              try {
+                // Load as plain text so Tauri does not inject a per-request nonce into saved skins.
+                const response = await fetch("/" + file + ".html.txt");
+                if (!response.ok) throw Error();
+                load({
+                  name: file === "template" ? "新皮肤" : title,
+                  html: await response.text(),
+                });
+              } catch {
+                fail("内置皮肤读取失败");
+              }
+            }}
+          >
+            {title}
+          </button>
+        ))}
+      </nav>
       {items.map((item) => (
         <div className="row" key={item.name}>
           <button onClick={() => load(item)}>{item.name}</button>
@@ -160,25 +182,34 @@ export function Library({
           }}
         />
       </label>
-      <button
-        onClick={async () => {
-          try {
-            if (watch) {
-              follow(false);
-              return;
-            }
-            const html = await call<string | null>("chooseSkin");
-            if (html !== null) {
-              edit(html);
-              follow(true);
-            }
-          } catch (e) {
-            fail(String(e));
-          }
-        }}
-      >
-        {watch ? "停止跟随文件" : "跟随 HTML 文件更新草稿…"}
-      </button>
+      {watch ? (
+        <button onClick={() => follow(false)}>停止跟随草稿</button>
+      ) : (
+        <nav className="builtins">
+          {["file", "folder"].map((kind) => (
+            <button
+              key={kind}
+              onClick={async () => {
+                try {
+                  const html = watchedSkin(
+                    await call<SkinRead>("chooseSkin", kind),
+                  );
+                  if (html !== null) {
+                    edit(html);
+                    follow(true);
+                  }
+                } catch (e) {
+                  fail(String(e));
+                }
+              }}
+            >
+              {kind === "file"
+                ? "跟随 HTML 文件更新草稿…"
+                : "跟随皮肤目录更新草稿…"}
+            </button>
+          ))}
+        </nav>
+      )}
       <button
         onClick={async () => {
           try {

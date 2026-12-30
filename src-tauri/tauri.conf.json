@@ -16,8 +16,8 @@
         "width": 520,
         "decorations": false,
         "height": 606,
-        "minWidth": 420,
-        "minHeight": 320,
+        "minWidth": 320,
+        "minHeight": 80,
         "visible": false
       }
     ],

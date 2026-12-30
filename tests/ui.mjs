@@ -50,64 +50,67 @@ try {
             window.__TAURI_INTERNALS__ = {
               metadata: { currentWebview: { label }, currentWindow: { label } },
               transformCallback: () => 1,
-              invoke: async (cmd, { action } = {}) =>
-                cmd === "local_status"
-                  ? {
-                      at: new Date().toISOString(),
-                      windows: [
-                        {
-                          minutes: 300,
-                          remaining: 88,
-                          reset: now / 1000 + 7000,
-                        },
-                        {
-                          minutes: 10080,
-                          remaining: 21,
-                          reset: now / 1000 + 400000,
-                        },
-                      ],
-                    }
-                  : action === "status"
+              invoke: async (cmd, { action, payload } = {}) =>
+                action === "fit"
+                  ? (window.lastFit = payload)
+                  : cmd === "local_status"
                     ? {
-                        scope: "a",
-                        linked: true,
-                        history: [
+                        at: new Date().toISOString(),
+                        windows: [
                           {
-                            result: "success",
-                            endedAt: new Date(now - 1560000).toISOString(),
+                            minutes: 300,
+                            remaining: 88,
+                            reset: now / 1000 + 7000,
+                          },
+                          {
+                            minutes: 10080,
+                            remaining: 21,
+                            reset: now / 1000 + 400000,
                           },
                         ],
-                        products,
-                        claude: quota("claude", 64, 69),
                       }
-                    : action === "quota"
-                      ? [quota("cursor", 59), quota("grok", 12)]
-                      : action === "sources"
-                        ? { supported: [], roots: {}, sources: [] }
-                        : action === "usage"
-                          ? {
-                              buckets: [
-                                1, 3, 1, 2, 4, 5, 1, 0, 0, 0, 0, 0, 0, 0, 1, 6,
-                                7, 1, 0, 1, 10, 9,
-                              ].map((v, i) => ({
-                                bucketStart: new Date(
-                                  now - 3600000 * (21 - i),
-                                ).toISOString(),
-                                estimatedCost: v * 0.89,
-                                source: "codex",
-                                model: "GPT",
-                                hostname: "laptop",
-                                project: "demo",
-                                inputTokens: v * 1398000,
-                                cachedInputTokens: v * 1300000,
-                              })),
-                              activity: {
-                                activeSeconds: 13320,
-                                workSeconds: 14000,
-                                series: [],
-                              },
-                            }
-                          : false,
+                    : action === "status"
+                      ? {
+                          scope: "a",
+                          linked: true,
+                          history: [
+                            {
+                              result: "success",
+                              endedAt: new Date(now - 1560000).toISOString(),
+                            },
+                          ],
+                          products,
+                          claude: quota("claude", 64, 69),
+                        }
+                      : action === "quota"
+                        ? [quota("cursor", 59), quota("grok", 12)]
+                        : action === "sources"
+                          ? { supported: [], roots: {}, sources: [] }
+                          : action === "usage"
+                            ? {
+                                scope: "a",
+                                buckets: [
+                                  1, 3, 1, 2, 4, 5, 1, 0, 0, 0, 0, 0, 0, 0, 1,
+                                  6, 7, 1, 0, 1, 10, 9,
+                                ].map((v, i) => ({
+                                  bucketStart: new Date(
+                                    now - 3600000 * (21 - i),
+                                  ).toISOString(),
+                                  estimatedCost: v * 0.89,
+                                  source: "codex",
+                                  model: "GPT",
+                                  hostname: "laptop",
+                                  project: "demo",
+                                  inputTokens: v * 1398000,
+                                  cachedInputTokens: v * 1300000,
+                                })),
+                                activity: {
+                                  activeSeconds: 13320,
+                                  workSeconds: 14000,
+                                  series: [],
+                                },
+                              }
+                            : false,
             };
           },
           { label, classic },
@@ -117,6 +120,7 @@ try {
         await p.evaluate(() => document.fonts.ready);
         if (process.env.SHOTS)
           await p.screenshot({
+            animations: "disabled",
             path: path.join(
               process.env.SHOTS,
               [label, colorScheme, classic ? "classic" : "modern"].join("-") +
@@ -137,6 +141,22 @@ try {
           await p.locator("#card-codex .brand").hover();
           await p.waitForSelector("#card-codex .tooltip");
           await p.locator("header b").hover();
+          if (classic) {
+            const tabs = p.locator(".tabs button");
+            assert.equal(
+              await tabs.first().getAttribute("aria-pressed"),
+              "true",
+            );
+            await tabs.nth(3).click();
+            await p.waitForFunction(
+              () => document.querySelector(".providers").scrollLeft > 100,
+            );
+            assert.equal(
+              await tabs.nth(3).getAttribute("aria-pressed"),
+              "true",
+            );
+            await tabs.first().click();
+          }
           await p.getByLabel("筛选与日期").click();
           await p.getByLabel("开始日期").fill("2023-01-01");
           assert.equal(await p.locator(".chip").count(), 0);
@@ -154,6 +174,12 @@ try {
             await values.nth(1).click();
             await values.nth(1).click();
             assert.match(await values.nth(1).innerText(), /万|亿/);
+            await p.locator(".chart svg").hover();
+            await p.waitForSelector(".chart-readout.table");
+            assert.match(
+              await p.locator(".chart-readout").innerText(),
+              /总 Token/,
+            );
           }
           await p.locator("details summary").click();
           assert.equal(await p.locator(".donut:visible").count(), 5);
@@ -161,7 +187,7 @@ try {
             await p.evaluate(async () => {
               localStorage.setItem(
                 "skin",
-                JSON.stringify(await (await fetch("/minimal.html")).text()),
+                JSON.stringify(await (await fetch("/minimal.html.txt")).text()),
               );
             });
             await p.reload();
@@ -173,6 +199,57 @@ try {
               await p.locator("iframe").getAttribute("sandbox"),
               "allow-scripts",
             );
+            await p.waitForFunction(
+              () =>
+                window.lastFit?.width === 360 && window.lastFit.height === 276,
+            );
+            assert.equal(await p.locator(".providers:visible").count(), 0);
+            assert.ok(
+              (await p.locator("iframe").getAttribute("srcdoc")).includes(
+                "data:font/ttf;base64,",
+              ),
+            );
+            for (const [file, selector, width, height] of [
+              ["all-data", '[data-path="data.meta.timezone"]', 520, 620],
+              ["template", "#cost", 360, 200],
+            ]) {
+              await p.evaluate(
+                async (file) =>
+                  localStorage.setItem(
+                    "skin",
+                    JSON.stringify(
+                      await (await fetch("/" + file + ".html.txt")).text(),
+                    ),
+                  ),
+                file,
+              );
+              await p.reload();
+              await p
+                .frameLocator("iframe")
+                .locator(selector)
+                .waitFor({ state: "visible" });
+              await p.waitForFunction(
+                ([w, h]) =>
+                  window.lastFit?.width === w &&
+                  window.lastFit.height ===
+                    Math.min(h, screen.availHeight - 96) + 32,
+                [width, height],
+              );
+            }
+            const amount = p.frameLocator("iframe").locator("#cost");
+            await amount.click();
+            assert.match(await amount.innerText(), /¥/);
+            await p.waitForFunction(() =>
+              Object.keys(localStorage).some((k) => k.startsWith("vul-skin-")),
+            );
+            await p.reload();
+            await p
+              .frameLocator("iframe")
+              .getByText(/¥/)
+              .waitFor({ state: "visible" });
+            await p.getByText("显示原生面板", { exact: true }).click();
+            await p.waitForSelector(".providers");
+            await p.waitForSelector(".metrics");
           }
         } else {
           for (const title of [

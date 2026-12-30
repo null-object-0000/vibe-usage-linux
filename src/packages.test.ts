@@ -70,3 +70,36 @@ it("resolves nested local imports with media conditions and bounds recursive imp
   expect(() => pack('@import "../../outside.css";')).toThrow(/超出/);
   expect(() => pack('@import "https://example.com/x.css";')).toThrow(/包内/);
 });
+import { skinSize } from "./packages";
+it("preserves manifest sizes and rejects unknown required capabilities", () => {
+  const packaged = (options: object) =>
+    unpack(
+      zipSync({
+        "manifest.json": strToU8(JSON.stringify(options)),
+        "index.html": strToU8("<main></main>"),
+      }),
+    );
+  expect(
+    skinSize(packaged({ width: 360, height: 244, requires: ["storage"] }).html),
+  ).toEqual({ width: 360, height: 244 });
+  for (const bad of [
+    { width: 319 },
+    { width: 721 },
+    { height: -1 },
+    { requires: ["unknown"] },
+  ])
+    expect(() => packaged(bad)).toThrow();
+});
+import { watchedSkin } from "./packages";
+it("assembles watched files with the same checks as imported packages", () => {
+  const files = {
+    "index.html": btoa('<link rel="stylesheet" href="css/app.css">'),
+    "css/app.css": btoa("body{color:red}"),
+  };
+  expect(watchedSkin(files)).toContain("<style>body{color:red}</style>");
+  expect(
+    watchedSkin({ ...files, "css/app.css": btoa("body{color:blue}") }),
+  ).toContain("color:blue");
+  expect(() => watchedSkin({ ...files, "../escape": "" })).toThrow();
+  expect(watchedSkin(null)).toBeNull();
+});

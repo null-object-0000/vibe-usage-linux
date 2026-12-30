@@ -2,6 +2,52 @@ import { unzipSync, strFromU8 } from "fflate";
 
 export const archiveLimit = 20 * 1024 * 1024;
 export const packageLimit = 5 * 1024 * 1024;
+export const skinActions = [
+  "resizeHeight",
+  "useDefaultPanel",
+  "openWeb",
+  "setPeriod",
+  "setFilters",
+  "syncUsage",
+  "refreshQuotas",
+  "openSettings",
+  "checkForUpdates",
+  "quit",
+];
+export const capabilities = [
+  "usage",
+  "activity",
+  "quota",
+  "meta",
+  "app",
+  "account",
+  "sync",
+  "storage",
+  ...skinActions,
+];
+function dimensions(width: number, height: number) {
+  if (
+    !Number.isSafeInteger(width) ||
+    width < 320 ||
+    width > 720 ||
+    !Number.isSafeInteger(height) ||
+    height < 1
+  )
+    throw Error("皮肤宽度须为 320 至 720，高度须为正整数");
+  return { width, height };
+}
+// Keep the manifest dimensions with the editable document through import, library and preview.
+export function skinSize(html: string) {
+  const match = /^<!-- vibe-usage-size (\d+) (\d+) -->/.exec(html);
+  if (match) {
+    try {
+      return dimensions(Number(match[1]), Number(match[2]));
+    } catch {
+      /* edited HTML */
+    }
+  }
+  return { width: 520, height: 200 };
+}
 const mime: Record<string, string> = {
   png: "image/png",
   jpg: "image/jpeg",
@@ -67,6 +113,13 @@ function assemble(files: Record<string, Uint8Array>) {
   const meta = manifest ? JSON.parse(strFromU8(files[manifest])) : {};
   if (meta.interfaceVersion !== undefined && meta.interfaceVersion !== 1)
     throw Error("不支持的皮肤接口");
+  if (
+    meta.requires !== undefined &&
+    (!Array.isArray(meta.requires) ||
+      meta.requires.some((item: string) => !capabilities.includes(item)))
+  )
+    throw Error("皮肤要求的能力暂不支持");
+  const size = dimensions(meta.width ?? 520, meta.height ?? 200);
   const entry = root + (meta.entry ?? "index.html");
   if (!Object.hasOwn(files, entry) || !entry.endsWith(".html"))
     throw Error("未找到皮肤入口");
@@ -149,5 +202,27 @@ function assemble(files: Record<string, Uint8Array>) {
         );
       },
     );
-  return { html, name: typeof meta.name === "string" ? meta.name : "" };
+  return {
+    html:
+      "<!-- vibe-usage-size " +
+      size.width +
+      " " +
+      size.height +
+      " -->\n" +
+      html,
+    name: typeof meta.name === "string" ? meta.name : "",
+  };
+}
+
+export type SkinRead = string | Record<string, string> | null;
+export function watchedSkin(raw: SkinRead) {
+  if (raw === null || typeof raw === "string") return raw;
+  const check = validate(),
+    sources: Record<string, Uint8Array> = Object.create(null);
+  for (const [key, base64] of Object.entries(raw)) {
+    const bytes = atob(base64);
+    check(key, bytes.length);
+    sources[key] = Uint8Array.from(bytes, (c) => c.charCodeAt(0));
+  }
+  return assemble(sources).html;
 }

@@ -1,7 +1,8 @@
+import { capabilities, skinActions, skinSize } from "./packages";
 import { cnyPerUsd } from "./summary";
 import { alertFor } from "./pace";
-import { useEffect, useRef, useState } from "react";
-import { names, type Quota } from "./api";
+import { useEffect, useRef, useState, useMemo } from "react";
+import { call, names, type Quota } from "./api";
 import {
   skinData,
   parseSelection,
@@ -203,14 +204,80 @@ function snapshot({
     }),
   };
 }
+// srcdoc has an opaque origin. Resolve only these shipped faces, keeping
+// font-src data: in the sandbox and the editable HTML free of binary data.
+const bundledFaces = [
+  "SchibstedGrotesk-Regular",
+  "SchibstedGrotesk-Medium",
+  "JetBrainsMono-Light",
+  "JetBrainsMono-Regular",
+];
+let fontData: Promise<string[]> | undefined;
+function fonts() {
+  return (fontData ??= Promise.all(
+    bundledFaces.map(async (face) => {
+      const response = await fetch("/fonts/" + face + ".ttf");
+      if (!response.ok) throw Error();
+      const blob = new Blob([await response.arrayBuffer()], {
+        type: "font/ttf",
+      });
+      return new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+      });
+    }),
+  ));
+}
 export function Skin(props: Props) {
   const ref = useRef<HTMLIFrameElement>(null);
-  const [height, size] = useState(200);
+  const initial = skinSize(props.html);
+  const [height, size] = useState(initial.height);
+  useEffect(() => {
+    size(skinSize(props.html).height);
+  }, [props.html]);
+  const visibleHeight = Math.min(
+    Math.max(80, Math.ceil(height)),
+    Math.max(80, screen.availHeight - 96),
+  );
+  useEffect(() => {
+    void call("fit", {
+      width: initial.width,
+      height: visibleHeight + (props.preview ? 0 : 32),
+      skin: true,
+    }).catch(() => {});
+  }, [initial.width, visibleHeight, props.preview]);
+  useEffect(
+    () => () => {
+      if (!props.preview)
+        void call("fit", { width: 520, height: 606 }).catch(() => {});
+    },
+    [props.preview],
+  );
   const nonce =
     document.querySelector<HTMLScriptElement>("script[nonce]")?.nonce || "";
   const script = nonce ? 'nonce="' + nonce + '"' : "";
-  const html = props.html.replace(/<script(?=[\s>])/gi, "<script " + script);
+  const needsFonts = props.html.includes(
+    'url("fonts/SchibstedGrotesk-Regular.ttf")',
+  );
+  const [faces, setFaces] = useState<string[]>();
+  useEffect(() => {
+    if (needsFonts) void fonts().then(setFaces, () => setFaces([]));
+  }, [needsFonts]);
+  const html = useMemo(() => {
+    let text = props.html.replace(/<script(?=[\s>])/gi, "<script " + script);
+    if (needsFonts)
+      faces?.forEach((url, i) => {
+        text = text.replace(
+          'url("fonts/' + bundledFaces[i] + '.ttf")',
+          'url("' + url + '")',
+        );
+      });
+    return text;
+  }, [props.html, script, faces, needsFonts]);
   const doc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src ${nonce ? "'nonce-" + nonce + "'" : "'unsafe-inline'"}; font-src data:; img-src data:; base-uri 'none'; form-action 'none'"><script ${script}>
+ (()=>{
  const callbacks=new Set(),pending=new Map()
  let seq=0
  const store=(name,key,value)=>new Promise(resolve=>{
@@ -220,12 +287,13 @@ export function Skin(props: Props) {
  parent.postMessage({name,key,id,value:name==='set'?JSON.parse(JSON.stringify(value)):null},'*')
  }catch{resolve({ok:false,reason:'invalidArgs'})}
  })
- const actions=['resizeHeight','useDefaultPanel','openWeb','setPeriod','setFilters','syncUsage','refreshQuotas','openSettings','checkForUpdates','quit']
- window.vibeUsage={storage:{get:key=>store("get",key),set:(key,value)=>store("set",key,value)},interfaceVersion:1,capabilities:['usage','activity','quota','meta','app','account','sync',...actions],data:null,onUpdate(fn){callbacks.add(fn);return ()=>callbacks.delete(fn)},action(name,args={}){
+ const actions=${JSON.stringify(skinActions)}
+ window.vibeUsage={storage:{get:key=>store("get",key),set:(key,value)=>store("set",key,value)},interfaceVersion:1,capabilities:${JSON.stringify(capabilities)},data:null,onUpdate(fn){callbacks.add(fn);return ()=>callbacks.delete(fn)},action(name,args={}){
  if(!actions.includes(name))return Promise.resolve({ok:false,reason:'unknownAction'})
  return new Promise(resolve=>{const id=++seq;pending.set(id,resolve);try{parent.postMessage({name,args,id},'*')}catch{pending.delete(id);resolve({ok:false,reason:'invalidArgs'})}})
  }}
  addEventListener('message',e=>{if(e.source!==parent)return;if(e.data.reply){pending.get(e.data.reply)?.(e.data.result);pending.delete(e.data.reply);return}vibeUsage.data=e.data;callbacks.forEach(fn=>{try{fn(e.data)}catch{}})})
+ })();
  </script>${html}`;
   const send = () =>
     ref.current?.contentWindow?.postMessage(
@@ -262,6 +330,8 @@ export function Skin(props: Props) {
           );
           if (name === "get")
             return respond({ ok: true, value: entries[key] ?? null });
+          if (props.preview)
+            return respond({ ok: false, reason: "unavailable" });
           if (value === null) delete entries[key];
           else entries[key] = value;
           if (new TextEncoder().encode(JSON.stringify(entries)).length > 65536)
@@ -287,7 +357,7 @@ export function Skin(props: Props) {
         return reply("invalidArgs");
       if (name === "resizeHeight") {
         if (!Number.isFinite(args.height)) return reply("invalidArgs");
-        size(Math.max(200, Math.min(screen.availHeight, args.height)));
+        size(Math.max(200, Math.round(args.height)));
         return reply();
       }
       if (props.preview || document.hidden) return reply("unavailable");
@@ -382,12 +452,18 @@ export function Skin(props: Props) {
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
   }, [props]);
+  if (needsFonts && !faces) return <div role="status">加载皮肤…</div>;
   return (
     <iframe
       ref={ref}
       sandbox="allow-scripts"
       title="自定义皮肤"
-      style={{ width: "100%", border: 0, height }}
+      style={{
+        display: "block",
+        width: "100%",
+        border: 0,
+        height: visibleHeight,
+      }}
       srcDoc={doc}
       onLoad={send}
     />
