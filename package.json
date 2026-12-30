@@ -1,12 +1,12 @@
 {
   "name": "vibe-usage-linux",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
-    "test": "vitest run",
+    "dev": "node scripts/prepare.mjs && vite",
+    "build": "node scripts/prepare.mjs && tsc && vite build",
+    "test": "node scripts/prepare.mjs && vitest run src && node --test tests/*.test.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev"
   },
@@ -19,7 +19,9 @@
     "@tauri-apps/cli": "2.13",
     "@types/react": "^19.1.10",
     "@types/react-dom": "^19.1.7",
+    "@vibe-cafe/vibe-usage": "0.15.27",
     "@vitejs/plugin-react": "^5.0.2",
+    "node-linux-x64": "24.24.0",
     "typescript": "^5.9.2",
     "vite": "^7.1.3",
     "vitest": "^3.2.4"

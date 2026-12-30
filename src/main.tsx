@@ -1,196 +1,592 @@
 import { createRoot } from "react-dom/client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { available, parseSummary, type Local } from "./summary";
-import logo from "../icon.svg?no-inline";
+import { listen } from "@tauri-apps/api/event";
+import { Dashboard } from "./Dashboard";
+import { call, stamp, names, preference, type Status, type Quota } from "./api";
+import type { Filters } from "./summary";
 import "./style.css";
 
-function stamp(date: string | number) {
-  return new Date(date).toLocaleString("zh-CN", {
-    month: "numeric",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+type Snapshot = {
+  at: string;
+  windows: { remaining: number; minutes: number; reset: number }[];
+};
+function Meter({
+  id,
+  q,
+  choose,
+  used,
+}: {
+  id: string;
+  q?: Quota;
+  choose: () => void;
+  used: boolean;
+}) {
+  const [, clock] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => clock((x) => x + 1), 30000);
+    return () => clearInterval(t);
+  }, []);
+  const at = q?.dataAsOf || q?.fetchedAt;
+  const stale = at && Date.now() - Date.parse(at) > 86400000;
+  const [expanded, set] = useState(false);
+  const info = q?.pauseReason
+    ? "网络条件不满足，已暂停"
+    : q?.message || "暂无可用记录";
+  return (
+    <div className="provider">
+      <div className="row">
+        <button className="brand" onClick={choose} title={"筛选 " + names[id]}>
+          <i>{names[id].slice(0, 1)}</i>
+          {names[id]}
+          {q?.source === "local" && <small title="本地快照">◷</small>}
+        </button>
+        <button
+          className="meters"
+          onClick={() => set(!expanded)}
+          title={at ? "读取时间 " + stamp(at) : info}
+        >
+          {q?.meters.length ? (
+            q.meters.slice(0, 2).map((m, i) => {
+              const expired =
+                stale || (!!m.resetsAt && Date.parse(m.resetsAt) <= Date.now());
+              const left = Math.min(
+                100,
+                Math.max(0, used ? m.utilization : 100 - m.utilization),
+              );
+              return (
+                <span className="meter" key={i}>
+                  <span className="row">
+                    <small>{m.label}</small>
+                    {expired ? "已过期" : Math.round(left) + "%"}
+                  </span>
+                  <span className="bar">
+                    <span style={{ width: (expired ? 0 : left) + "%" }} />
+                  </span>
+                </span>
+              );
+            })
+          ) : (
+            <small>{info}</small>
+          )}
+        </button>
+      </div>
+      {expanded && (
+        <p>
+          {q?.planLabel} {at && stamp(at)}{" "}
+          {q?.source === "local" ? "本地快照" : ""}{" "}
+          {q?.meters.map((m, i) => (
+            <span className="row" key={i}>
+              {m.label}{" "}
+              {(m.resetsAt && Date.parse(m.resetsAt) <= Date.now()) || stale
+                ? "已过期"
+                : Math.round(used ? m.utilization : 100 - m.utilization) + "%"}
+              <span>{m.resetsAt && stamp(m.resetsAt) + " 重置"}</span>
+            </span>
+          ))}
+          {!q?.meters.length && info}
+        </p>
+      )}
+    </div>
+  );
 }
-
 function App() {
-  const [days, setDays] = useState(1);
-  const [tick, refresh] = useState(0);
-  const [now, setNow] = useState(Date.now());
-  const [local, setLocal] = useState<Local>();
-  const [report, setReport] = useState<ReturnType<typeof parseSummary>>();
-  const [error, setError] = useState("");
-  const [auto, setAuto] = useState<boolean>();
-  const [autoError, setAutoError] = useState(false);
-  function startup(enabled?: boolean) {
-    setAutoError(false);
-    invoke<boolean>("autostart", { enabled })
-      .then(setAuto)
-      .catch(() => setAutoError(true));
+  const [status, setStatus] = useState<Status>(),
+    [quotas, setQuotas] = useState<Record<string, Quota>>({});
+  const [settings, setSettings] = useState(false),
+    [auto, setAuto] = useState<boolean>(),
+    [theme, setTheme] = useState(() => preference("theme", "system"));
+  const [order, reorder] = useState<string[]>(() =>
+    preference("order", Object.keys(names)),
+  );
+  const [choices, pick] = useState<Record<string, boolean>>(() =>
+    preference("choices", {}),
+  );
+  const [filters, change] = useState<Filters>({}),
+    [tick, bump] = useState(0),
+    [busy, setBusy] = useState(""),
+    [error, fail] = useState("");
+  const [ticket, login] = useState<{ code: string; interval: number }>(),
+    [confirm, setConfirm] = useState(false),
+    [diagnostic, show] = useState("");
+  const [more, expand] = useState(false),
+    [classic, style] = useState(() => preference("classic", false));
+  const [live, setLive] = useState(() => preference("live", false));
+  const [tray, setTray] = useState(() => preference("tray", [false, false]));
+  const [used, setUsed] = useState(() => preference("used", false));
+  const linkedRef = useRef(false);
+  const seq = useRef(0);
+  const enabled = (id: string, s = status) =>
+    choices[id] ?? (id === "codex" || (id === "claude" && !!s?.claude));
+  const selected = order.filter((id) => enabled(id));
+  async function load() {
+    const n = ++seq.current;
+    const [s, snapshot] = await Promise.all([
+      call<Status>("status"),
+      invoke<Snapshot | null>("local_status"),
+    ]);
+    if (n !== seq.current) return;
+    linkedRef.current = s.linked;
+    setStatus(s);
+    const local: Record<string, Quota> = {};
+    if (snapshot)
+      local.codex = {
+        id: "codex",
+        source: "local",
+        status: "ok",
+        fetchedAt: snapshot.at,
+        meters: snapshot.windows.map((w) => ({
+          label: w.minutes === 10080 ? "7d" : w.minutes / 60 + "h",
+          utilization: 100 - w.remaining,
+          resetsAt: new Date(w.reset * 1000).toISOString(),
+        })),
+      };
+    if (s.claude) local.claude = s.claude;
+    setQuotas((prev) => ({
+      ...prev,
+      ...local,
+      codex: local.codex,
+      claude: local.claude,
+    }));
+    if (live && enabled("codex", s)) {
+      const current = await call<Quota | null>("codex");
+      if (seq.current !== n) return;
+      if (current) {
+        local.codex = current;
+        setQuotas((prev) => ({ ...prev, codex: current }));
+      }
+    }
+    const ids = s.products.filter((x) => enabled(x.id, s)).map((x) => x.id);
+    if (ids.length) {
+      const results = await call<Quota[]>("quota", ids);
+      if (seq.current === n)
+        setQuotas({
+          ...local,
+          ...Object.fromEntries(results.map((q) => [q.id, q])),
+        });
+    }
+  }
+  async function act(action: string, payload: unknown = null) {
+    if (busy) return;
+    setBusy(action);
+    fail("");
+    try {
+      if (action === "login") login(await call("login", payload));
+      else if (action === "doctor")
+        show(JSON.stringify(await call("doctor"), null, 2));
+      else if (action === "startup")
+        setAuto(await invoke("autostart", { enabled: payload }));
+      else if (action !== "refresh") await call(action, payload);
+      if (
+        [
+          "sync",
+          "refresh",
+          "takeover",
+          "restore",
+          "check",
+          "auto",
+          "cursor",
+        ].includes(action)
+      ) {
+        bump((x) => x + 1);
+        await load();
+      }
+    } catch (e) {
+      fail(String(e));
+    } finally {
+      setBusy("");
+    }
   }
   useEffect(() => {
-    startup();
-    const timer = setInterval(() => setNow(Date.now()), 15000);
-    const poll = setInterval(() => refresh((n) => n + 1), 300000);
-    return () => {
-      clearInterval(timer);
-      clearInterval(poll);
-    };
+    document.documentElement.dataset.theme = theme;
+    for (const [key, v] of Object.entries({
+      theme,
+      order,
+      choices,
+      classic,
+      live,
+      tray,
+      used,
+    }))
+      localStorage.setItem(key, JSON.stringify(v));
+  }, [theme, order, choices, classic, live, tray, used]);
+  useEffect(() => {
+    invoke<boolean>("autostart")
+      .then(setAuto)
+      .catch(() => fail("无法读取自启设置"));
   }, []);
   useEffect(() => {
-    let active = true;
-    setNow(Date.now());
-    setError("");
-    setReport(undefined);
-    invoke<Local>("local_status")
-      .then((v) => {
-        if (active) setLocal(v);
-      })
-      .catch(() => {
-        if (active) setLocal(undefined);
-      });
-    invoke<string>("usage", { days })
-      .then(parseSummary)
-      .then((v) => {
-        if (active) setReport(v);
-      })
-      .catch((e) => {
-        if (active) setError(String(e));
-      });
+    const update = () => load().catch((e) => fail(String(e)));
+    update();
+    const timer = setInterval(() => {
+      bump((x) => x + 1);
+      update();
+    }, 300000);
+    const unlisten = listen("sync", () => {
+      if (linkedRef.current) void act("sync");
+      else setSettings(false);
+    });
     return () => {
-      active = false;
+      clearInterval(timer);
+      void unlisten.then((f) => f());
     };
-  }, [days, tick]);
-  const quota = local?.quota;
-  const busy = !error && report === undefined;
+  }, [choices, live]);
+  useEffect(() => {
+    if (!ticket) return;
+    let alive = true;
+    let timer: number;
+    async function poll() {
+      try {
+        const ok = await call("poll");
+        if (!alive) return;
+        if (ok) {
+          login(undefined);
+          await load();
+          void act("sync");
+        } else timer = window.setTimeout(poll, ticket!.interval * 1000);
+      } catch (e) {
+        if (alive) {
+          fail(String(e));
+          login(undefined);
+        }
+      }
+    }
+    timer = window.setTimeout(poll, ticket.interval * 1000);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [ticket]);
+  const last = status?.history.at(-1);
+  const sync = status?.external
+    ? "CLI 服务"
+    : status?.enabled
+      ? "桌面端"
+      : "已暂停";
+  const buttons = (
+    <>
+      <button onClick={() => act("web")}>网页版 ↗</button>
+      <button onClick={() => act("web", "rank")}>排行榜 ↗</button>
+    </>
+  );
   return (
-    <main>
-      <header>
-        <img width="38" src={logo} />
-        <h1>Vibe Usage</h1>
-        <button
-          className="refresh"
-          disabled={busy}
-          onClick={() => refresh(tick + 1)}
-          aria-label="刷新用量与额度"
-        >
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6" />
-          </svg>
-          {busy ? "读取中" : "刷新"}
-        </button>
-      </header>
-      <section className="quota">
-        <div className="row">
-          <h2>Codex 剩余额度</h2>
-          <small>{quota && stamp(quota.at) + " 快照"}</small>
-        </div>
-        {quota ? (
-          quota.windows.map((w) => {
-            const valid = available(quota.at, w, now);
-            const label =
-              w.minutes === 10080
-                ? "每周"
-                : w.minutes % 60 === 0
-                  ? w.minutes / 60 + " 小时"
-                  : w.minutes + " 分钟";
-            return (
-              <div key={w.minutes} className="limit">
-                <div className="row">
-                  <span>{label}</span>
-                  <b>{valid ? Math.round(w.remaining) + "%" : "已过期"}</b>
-                  <small>
-                    {valid
-                      ? stamp(w.reset * 1000) + " 重置"
-                      : "等待新的用量记录"}
-                  </small>
-                </div>
-                {valid && <progress max={100} value={w.remaining} />}
-              </div>
-            );
-          })
-        ) : (
-          <p>未找到本机 Codex 额度快照</p>
-        )}
-      </section>
-      <div className="row range">
-        <h2>用量概览</h2>
+    <main className={classic ? "classic" : ""}>
+      <header className="row">
+        <b>Vibe Usage</b>
         <nav>
-          {[1, 7, 30].map((n) => (
-            <button
-              key={n}
-              aria-pressed={days === n}
-              onClick={() => setDays(n)}
-            >
-              {n === 1 ? "今天" : n + " 天"}
-            </button>
-          ))}
+          {!settings && buttons}
+          <button onClick={() => setSettings(!settings)}>
+            {settings ? "返回面板" : "设置"}
+          </button>
         </nav>
-      </div>
-      {report ? (
+      </header>
+      {error && (
+        <div className="row error">
+          {error}
+          <button onClick={() => fail("")}>×</button>
+        </div>
+      )}
+      {!status ? (
+        <p>正在准备内置 CLI…</p>
+      ) : settings ? (
         <>
-          <section className="metrics">
-            {[
-              ["预估费用", "$" + report.cost],
-              ["Token", report.tokens],
-              ["活跃时长", report.hours + " h"],
-              ["会话", report.sessions],
-            ].map(([k, v]) => (
-              <div key={k}>
-                <small>{k}</small>
-                <strong>{v}</strong>
+          <section>
+            <h2>通用</h2>
+            <label className="row">
+              登录桌面后在托盘启动
+              <input
+                type="checkbox"
+                checked={!!auto}
+                disabled={auto === undefined}
+                onChange={(e) => act("startup", e.target.checked)}
+              />
+            </label>
+            <label className="row">
+              外观
+              <select value={theme} onChange={(e) => setTheme(e.target.value)}>
+                <option value="system">跟随系统</option>
+                <option value="light">浅色</option>
+                <option value="dark">深色</option>
+              </select>
+            </label>
+            <label className="row">
+              经典卡片布局
+              <input
+                type="checkbox"
+                checked={classic}
+                onChange={(e) => style(e.target.checked)}
+              />
+            </label>
+            {["托盘显示费用", "托盘显示 Token"].map((name, i) => (
+              <label className="row" key={name}>
+                {name}
+                <input
+                  type="checkbox"
+                  checked={tray[i]}
+                  onChange={(e) =>
+                    setTray(
+                      tray.map((x, j) => (i === j ? e.target.checked : x)),
+                    )
+                  }
+                />
+              </label>
+            ))}
+          </section>
+          <section>
+            <h2>订阅配额</h2>
+            <p>
+              启用后每 5 分钟读取。Codex 和 Claude
+              默认使用本机记录，其他产品由官方 CLI 查询。
+            </p>
+            <label className="row">
+              显示已用比例
+              <input
+                type="checkbox"
+                checked={used}
+                onChange={(e) => setUsed(e.target.checked)}
+              />
+            </label>
+            <label className="row">
+              通过本机 Codex 实时查询，失败时回退快照
+              <input
+                type="checkbox"
+                checked={live}
+                onChange={(e) => setLive(e.target.checked)}
+              />
+            </label>
+            {order.map((id, i) => (
+              <div key={id} className="row setting">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={enabled(id)}
+                    onChange={(e) =>
+                      pick({ ...choices, [id]: e.target.checked })
+                    }
+                  />
+                  {names[id]}
+                </label>
+                <small>
+                  {(
+                    id === "claude"
+                      ? status.hasClaude
+                      : id === "codex"
+                        ? quotas.codex
+                        : status.products.find((x) => x.id === id)?.detected
+                  )
+                    ? "已检测"
+                    : ""}
+                </small>
+                {id === "cursor" && (
+                  <button onClick={() => act("cursor")}>登录</button>
+                )}
+                <nav>
+                  {[-1, 1].map((step) => (
+                    <button
+                      key={step}
+                      disabled={!order[i + step]}
+                      onClick={() => {
+                        const list = [...order];
+                        list.splice(i, 1);
+                        list.splice(i + step, 0, id);
+                        reorder(list);
+                      }}
+                    >
+                      {step === 1 ? "↓" : "↑"}
+                    </button>
+                  ))}
+                </nav>
               </div>
             ))}
           </section>
-          <h2>工具分布</h2>
-          {report.tools.map((t) => (
-            <div className="tool" key={t.name}>
-              <div className="row">
-                <span>{t.name}</span>
-                <small>{t.tokens} tokens</small>
-                <b>{t.cost}</b>
-              </div>
-              <progress
-                max={100}
-                value={t.share}
-                title={"费用占比 " + t.share + "%"}
-              />
-            </div>
-          ))}
+          <section>
+            <h2>数据同步 · {sync}</h2>
+            <p>
+              {status.linked ? "已链接" : "未链接"}　{status.server}
+            </p>
+            {status.linked && (
+              <button
+                onClick={() => {
+                  setSettings(false);
+                  void act("login", true);
+                }}
+              >
+                重新链接账号
+              </button>
+            )}
+            {status.managed && !status.external && (
+              <button onClick={() => act("restore")}>
+                恢复并启动 CLI 服务
+              </button>
+            )}
+            {status.external ? (
+              <>
+                {!confirm ? (
+                  <button className="accent" onClick={() => setConfirm(true)}>
+                    由桌面端接管…
+                  </button>
+                ) : (
+                  <>
+                    <p>
+                      将停止并禁用
+                      vibe-usage.service。桌面端只在运行时同步，退出后暂停。原
+                      CLI 和配置会保留。
+                    </p>
+                    <button
+                      onClick={() => {
+                        setConfirm(false);
+                        void act("takeover");
+                      }}
+                    >
+                      确认接管
+                    </button>
+                    <button onClick={() => setConfirm(false)}>取消</button>
+                  </>
+                )}
+              </>
+            ) : (
+              <label className="row">
+                每 30 分钟同步
+                <input
+                  type="checkbox"
+                  checked={status.enabled}
+                  onChange={(e) => act("auto", e.target.checked)}
+                />
+              </label>
+            )}
+            <details>
+              <summary>最近同步记录</summary>
+              {[...status.history].reverse().map((h) => (
+                <p className="row" key={h.endedAt}>
+                  {stamp(h.endedAt)} · {h.cliVersion}
+                  <span>
+                    {h.result} · {h.durationMs} ms
+                  </span>
+                </p>
+              ))}
+            </details>
+          </section>
+          <section>
+            <h2>Vibe Usage Linux 0.2.0</h2>
+            <p>
+              内置 Node {status.node} · CLI {status.version}
+            </p>
+            <p>
+              {status.check && stamp(status.check)} {status.update}
+            </p>
+            <button className="accent" onClick={() => act("check", true)}>
+              检查 CLI 更新
+            </button>{" "}
+            <button onClick={() => act("doctor")}>运行诊断</button>
+            {busy && <small>处理中…</small>}
+            {diagnostic && <pre>{diagnostic}</pre>}
+          </section>
         </>
       ) : (
-        <p role="status">
-          {error || (busy ? "正在读取 CLI 用量…" : "这段时间暂无用量记录")}
-        </p>
+        <>
+          <section>
+            <div className="row">
+              <h2>订阅配额 · {used ? "已用" : "剩余"}</h2>
+              <button
+                title="刷新额度与用量"
+                disabled={!!busy}
+                onClick={() => act("refresh")}
+              >
+                {busy ? "读取中…" : "⟳"}
+              </button>
+            </div>
+            <div className="providers">
+              {(selected.length >= 5 && !more
+                ? selected.slice(0, 3)
+                : selected
+              ).map((id) => (
+                <Meter
+                  key={id}
+                  id={id}
+                  q={quotas[id]}
+                  used={used}
+                  choose={() => {
+                    const source = id === "claude" ? "claude-code" : id;
+                    change({
+                      ...filters,
+                      source: filters.source === source ? "" : source,
+                    });
+                  }}
+                />
+              ))}
+            </div>
+            {!selected.length && (
+              <button onClick={() => setSettings(true)}>
+                选择要显示的订阅
+              </button>
+            )}
+            {selected.length >= 5 && (
+              <button onClick={() => expand(!more)}>
+                {more ? "收起" : "其余 " + (selected.length - 3) + " 个"}
+              </button>
+            )}
+          </section>
+          {status.linked && !ticket ? (
+            <Dashboard
+              tray={tray}
+              tick={tick}
+              filters={filters}
+              change={change}
+            />
+          ) : (
+            <section>
+              <h2>近期消耗</h2>
+              <p>
+                链接后，官方 CLI 将同步工具、模型、项目名、设备名、Token
+                用量和活跃时间至 {status.server}。
+              </p>
+              {ticket ? (
+                <>
+                  <p>
+                    请在浏览器核对验证码 <b>{ticket.code}</b> 并批准链接。
+                  </p>
+                  <button
+                    onClick={() => {
+                      login(undefined);
+                      void act("cancel");
+                    }}
+                  >
+                    取消
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="accent"
+                  disabled={!!busy}
+                  onClick={() => act("login")}
+                >
+                  登录并链接数据
+                </button>
+              )}
+            </section>
+          )}
+          <footer>
+            {status.linked && (
+              <button
+                disabled={!!busy}
+                title={sync + " · 立即上传并刷新"}
+                onClick={() => act("sync")}
+              >
+                ⇅{" "}
+                {busy === "sync"
+                  ? "正在同步…"
+                  : last
+                    ? stamp(last.endedAt) +
+                      (last.result === "success" ? " 已同步" : " 同步失败")
+                    : "立即同步"}
+              </button>
+            )}
+            <button title="退出桌面端" onClick={() => call("quit")}>
+              ⏻
+            </button>
+          </footer>
+        </>
       )}
-      <footer>
-        <small>
-          {local?.sync
-            ? (local.ok ? "最近同步 " : "同步失败 ") + stamp(local.sync)
-            : "暂无同步记录"}
-          {local?.version ? " · CLI " + local.version : ""}
-        </small>
-        <label>
-          <input
-            type="checkbox"
-            checked={auto ?? false}
-            disabled={auto === undefined}
-            onChange={(e) => startup(e.target.checked)}
-          />
-          开机自启
-        </label>
-      </footer>
-      {autoError && <p>无法访问自启动设置，请检查用户目录权限。</p>}
     </main>
   );
 }

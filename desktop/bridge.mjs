@@ -1,0 +1,336 @@
+import {
+  readFileSync,
+  writeFileSync,
+  renameSync,
+  mkdirSync,
+  rmSync,
+  existsSync,
+} from "node:fs";
+import { join, dirname } from "node:path";
+import { homedir, hostname } from "node:os";
+import { execFileSync } from "node:child_process";
+import { loadConfig, saveConfig, getConfigPath } from "./cli/src/config.js";
+import { currentApiUrl, isPlaintextRemoteApiUrl } from "./cli/src/api-url.js";
+import { getJson, requestDeviceCode, pollDeviceCode } from "./cli/src/api.js";
+import { trustedLoginUrl } from "./cli/src/login-page.js";
+import { isDaemonInstalled } from "./cli/src/daemon-service.js";
+import { checkForUpdate } from "./cli/src/daemon-update.js";
+import {
+  autoUpdateOn,
+  readCheck,
+  CHECK_RESULTS,
+  packageAt,
+  preparedVersions,
+  compareVersions,
+} from "./cli/src/daemon-cli.js";
+import { query, claude, shouldSync } from "./core.mjs";
+
+import { desktopProxy } from "./proxy.mjs";
+import { setupEnvProxy } from "./cli/src/env-proxy.js";
+import { setupSystemProxy } from "./cli/src/system-route.js";
+const routed = desktopProxy();
+setupEnvProxy();
+setupSystemProxy();
+const home = homedir(),
+  base = join(
+    process.env.XDG_DATA_HOME || join(home, ".local/share"),
+    "vibe-usage-linux",
+  );
+const dir = join(base, "versions"),
+  settings = join(base, "settings.json"),
+  pending = join(base, "pending.json");
+const read = (file, fallback = null) => {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return fallback;
+  }
+};
+function write(file, data) {
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  const tmp = file + "." + process.pid;
+  writeFileSync(tmp, JSON.stringify(data), { mode: 0o600, flag: "wx" });
+  renameSync(tmp, file);
+}
+const config = loadConfig(),
+  server = currentApiUrl(config?.apiUrl),
+  linked = !!config?.apiKey;
+const prefs = read(settings, {});
+const own = packageAt(join(import.meta.dirname, "cli"));
+const run = (cmd, args, timeout = 15000) =>
+  execFileSync(cmd, args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout,
+    maxBuffer: 8 * 1024 * 1024,
+    killSignal: "SIGKILL",
+  });
+const launch = (v, args, timeout) =>
+  run(process.execPath, [v.bin, ...args], timeout);
+function select() {
+  for (const v of preparedVersions(dir)) {
+    if (compareVersions(v.version, own.version) <= 0) continue;
+    try {
+      const probe = JSON.parse(launch(v, ["quota", "discover", "--json"]));
+      if (probe.schemaVersion === 1 && Array.isArray(probe.products)) return v;
+    } catch {}
+  }
+  return own;
+}
+const cli = select();
+function external() {
+  try {
+    const state = run(
+      "/usr/bin/systemctl",
+      [
+        "--user",
+        "show",
+        "vibe-usage.service",
+        "--property=ActiveState,UnitFileState",
+        "--value",
+      ],
+      3000,
+    )
+      .trim()
+      .split("\n");
+    return (
+      state.some((s) =>
+        [
+          "active",
+          "activating",
+          "reloading",
+          "enabled",
+          "enabled-runtime",
+        ].includes(s),
+      ) ||
+      (isDaemonInstalled() && !state.includes("disabled"))
+    );
+  } catch {
+    return isDaemonInstalled();
+  }
+}
+function history() {
+  return (
+    read(join(dirname(getConfigPath()), "sync-history.json"))?.entries ?? []
+  )
+    .slice(-10)
+    .map(({ endedAt, result, cliVersion, durationMs }) => ({
+      endedAt,
+      result,
+      cliVersion,
+      durationMs,
+    }));
+}
+function status() {
+  const check = readCheck(dir);
+  const profile = join(process.env.CLAUDE_CONFIG_DIR || home, ".claude.json");
+  return {
+    linked,
+    external: external(),
+    enabled: prefs.enabled !== false,
+    managed: !!prefs.managed,
+    server: new URL(server).origin,
+    version: cli.version,
+    node: process.versions.node,
+    history: history(),
+    check: check.attemptAt,
+    update: autoUpdateOn()
+      ? (CHECK_RESULTS[check.result]?.(check.version) ?? "尚无检查结果")
+      : "CLI 已关闭自动更新",
+    claude: claude(read(profile)),
+    hasClaude: existsSync(profile),
+    products: JSON.parse(launch(cli, ["quota", "discover", "--json"])).products,
+  };
+}
+function open(url) {
+  const target = new URL(url);
+  if (
+    !["https:", "http:"].includes(target.protocol) ||
+    target.username ||
+    target.password ||
+    isPlaintextRemoteApiUrl(target.href)
+  )
+    throw Error("服务器链接无效");
+  run("/usr/bin/xdg-open", [target.href]);
+}
+async function login(relink) {
+  if (!relink && (linked || existsSync(getConfigPath())))
+    throw Error("已有 CLI 配置，请先检查账号状态");
+  const device = await requestDeviceCode(server, {
+    clientName: "Vibe Usage Linux",
+    hostname: hostname(),
+  });
+  const url = trustedLoginUrl(device.verificationUriComplete, server);
+  if (!url) throw Error("登录地址与服务器不匹配");
+  const interval = Math.max(5, Number(device.interval) || 5);
+  write(pending, {
+    code: device.deviceCode,
+    server,
+    relink,
+    until: Date.now() + (device.expiresIn || 900) * 1000,
+  });
+  open(url);
+  return { code: device.userCode, interval };
+}
+async function poll() {
+  const ticket = read(pending);
+  if (!ticket || ticket.until < Date.now()) throw Error("验证码已过期");
+  const response = await pollDeviceCode(server, ticket.code);
+  if (response.error === "authorization_pending") return false;
+  if (
+    !response.apiKey ||
+    read(pending)?.code !== ticket.code ||
+    ticket.server !== server ||
+    (!ticket.relink && existsSync(getConfigPath()))
+  )
+    throw Error("登录已取消或账号配置已变更");
+  saveConfig({
+    ...config,
+    apiKey: response.apiKey,
+    apiUrl: server,
+    hostname: config?.hostname || hostname(),
+  });
+  rmSync(pending, { force: true });
+  return true;
+}
+async function dashboard(opts) {
+  if (!linked) throw Error("请先登录");
+  const { usage, activity } = query(opts);
+  const get = (path) =>
+    getJson(server, config.apiKey, path, { timeoutMs: 30000 });
+  const [data, time] = await Promise.all([
+    get(usage),
+    get(activity).catch(() => null),
+  ]);
+  if (!Array.isArray(data.buckets)) throw Error("无法识别服务器数据");
+  return { buckets: data.buckets, names: data.names, activity: time };
+}
+function sync(manual) {
+  if (!linked) return false;
+  if (
+    !manual &&
+    !shouldSync({
+      linked,
+      enabled: prefs.enabled,
+      external: external(),
+      now: Date.now(),
+      last: Date.parse(history().at(-1)?.endedAt),
+    })
+  )
+    return false;
+  launch(cli, ["sync", "--no-daemon"], 600000);
+  return true;
+}
+async function main(action, payload) {
+  if (
+    !routed &&
+    !["status", "web", "auto", "takeover", "restore", "cancel"].includes(action)
+  )
+    throw Error("无法跟随桌面代理");
+  switch (action) {
+    case "status":
+      return status();
+    case "usage":
+      return dashboard(payload);
+    case "login":
+      return login(payload === true);
+    case "poll":
+      return poll();
+    case "cancel":
+      rmSync(pending, { force: true });
+      return true;
+    case "web":
+      open(
+        server.replace(/\/$/, "") + (payload === "rank" ? "/rank" : "/usage"),
+      );
+      return true;
+    case "auto":
+      write(settings, { ...prefs, enabled: payload === true });
+      return true;
+    case "takeover":
+      if (!linked || !isDaemonInstalled()) throw Error("未找到 CLI 服务");
+      run("/usr/bin/systemctl", [
+        "--user",
+        "disable",
+        "--now",
+        "vibe-usage.service",
+      ]);
+      write(settings, { enabled: true, managed: true });
+      return true;
+    case "restore":
+      if (!prefs.managed) throw Error("未接管 CLI");
+      run("/usr/bin/systemctl", [
+        "--user",
+        "enable",
+        "--now",
+        "vibe-usage.service",
+      ]);
+      write(settings, { enabled: false, managed: false });
+      return true;
+    case "tick":
+      return sync(false);
+    case "sync":
+      return sync(true);
+    case "check":
+      await checkForUpdate({ dir, now: payload === true });
+      return true;
+    case "codex":
+      return (await import("./codex.mjs")).liveCodex();
+    case "quota": {
+      const ids = payload.filter((x) =>
+        [
+          "kimi-code",
+          "zcode",
+          "cursor",
+          "grok",
+          "antigravity",
+          "opencode-go",
+        ].includes(x),
+      );
+      if (!ids.length) return [];
+      return JSON.parse(
+        launch(
+          cli,
+          [
+            "quota",
+            "fetch",
+            "--json",
+            ...ids.flatMap((id) => ["--product", id]),
+          ],
+          120000,
+        ),
+      ).products;
+    }
+    case "cursor":
+      launch(cli, ["login", "cursor"], 300000);
+      return true;
+    case "doctor":
+      return JSON.parse(launch(cli, ["doctor", "--json"], 120000));
+    default:
+      throw Error("未知操作");
+  }
+}
+const action = process.argv[2];
+try {
+  const result = await main(action, JSON.parse(readFileSync(0, "utf8")));
+  process.stdout.write("\nVUL:" + JSON.stringify({ result }));
+} catch (e) {
+  const errors = {
+    usage: "读取失败，请检查网络与账号",
+    login: "无法发起登录，请检查网络与浏览器",
+    poll: "审批未通过或验证超时",
+    sync: "同步失败，请查看同步历史",
+    takeover: "无法停用原 CLI 服务，请检查 systemd",
+    quota: "读取额度失败",
+  };
+  process.stdout.write(
+    "\nVUL:" +
+      JSON.stringify({
+        error: !routed
+          ? "无法跟随系统代理，请配置 HTTPS_PROXY 后重试"
+          : e.statusCode === 401
+            ? "登录已失效，请重新链接"
+            : (errors[action] ?? "操作失败，请检查网络或运行诊断"),
+      }),
+  );
+}

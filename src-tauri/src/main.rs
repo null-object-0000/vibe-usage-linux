@@ -2,10 +2,29 @@ mod data;
 use tauri::{menu::MenuBuilder, tray::TrayIconBuilder, AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
 
+mod runtime;
+
 #[tauri::command]
-async fn usage(app: AppHandle, days: u8) -> Result<String, String> {
-    let home = app.path().home_dir().map_err(|e| e.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || data::summary(&home, days))
+async fn desktop(
+    app: AppHandle,
+    action: String,
+    payload: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    if action == "title" {
+        let text = payload.as_str().unwrap_or_default();
+        if text.len() > 48 || text.chars().any(char::is_control) {
+            return Err("标题无效".into());
+        }
+        if let Some(icon) = app.tray_by_id("main") {
+            icon.set_title(Some(text)).map_err(|e| e.to_string())?;
+        }
+        return Ok(serde_json::Value::Null);
+    }
+    if action == "quit" {
+        app.exit(0);
+        return Ok(serde_json::Value::Null);
+    }
+    tauri::async_runtime::spawn_blocking(move || runtime::call(&action, payload))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -48,18 +67,25 @@ fn main() {
                 .arg("--hidden")
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![usage, local_status, autostart])
+        .invoke_handler(tauri::generate_handler![desktop, local_status, autostart])
         .setup(|app| {
+            runtime::start();
             let menu = MenuBuilder::new(app)
                 .text("show", "打开用量面板")
                 .separator()
+                .text("sync", "立即同步")
                 .text("quit", "退出 Vibe Usage Linux")
                 .build()?;
-            TrayIconBuilder::new()
+            TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "show" => show(app),
+                    "sync" => {
+                        show(app);
+                        use tauri::Emitter;
+                        let _ = app.emit("sync", ());
+                    }
                     "quit" => app.exit(0),
                     _ => (),
                 })

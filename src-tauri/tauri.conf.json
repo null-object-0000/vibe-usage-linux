@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Vibe Usage Linux",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "io.github.vibe-usage-linux",
   "build": {
     "beforeBuildCommand": "npm run build",
@@ -13,9 +13,9 @@
     "windows": [
       {
         "title": "Vibe Usage Linux",
-        "width": 480,
-        "height": 690,
-        "minWidth": 380,
+        "width": 540,
+        "height": 650,
+        "minWidth": 420,
         "minHeight": 490,
         "visible": false
       }
@@ -26,13 +26,22 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb"],
+    "targets": [
+      "deb"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.png"
     ],
-    "category": "Utility"
+    "category": "Utility",
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/lib/vibe-usage-linux/": "runtime/"
+        }
+      }
+    }
   }
 }

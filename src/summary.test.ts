@@ -1,22 +1,43 @@
 import { expect, it } from "vitest";
-import { available, parseSummary } from "./summary";
-it("reads CLI totals and only the tool table", () => {
-  const report = parseSummary(
-    "**总览**: $12.43 · 3.2M tokens · 15 sessions · 1.5h active\n## 按工具\n| Codex | $12.43 | 3.2M | 100% |\n## 按模型\n| other | $12.43 | 3.2M | 100% |",
+import { range, summarize, type Data } from "./summary";
+const now = Date.now(),
+  span = range("24H", [], now);
+const b = {
+  source: "codex",
+  project: "p",
+  model: "m",
+  hostname: "h",
+  bucketStart: new Date(now).toISOString(),
+  estimatedCost: 1,
+  inputTokens: 5,
+  outputTokens: 7,
+  cachedInputTokens: 11,
+  reasoningOutputTokens: 2,
+  cacheCreation5mTokens: 3,
+  cacheCreation1hTokens: 4,
+};
+const data: Data = {
+  buckets: [b, { ...b, source: "other" }],
+  activity: {
+    activeSeconds: 75,
+    workSeconds: 100,
+    series: [{ periodStart: b.bucketStart, activeSeconds: 75 }],
+  },
+};
+it("counts both cache writes in input and only reads as cache", () => {
+  const s = summarize(data, { source: "codex" }, span);
+  expect(s.totals).toEqual([1, 32, 11, 75]);
+  expect(s.tokens).toEqual([12, 7, 2, 11]);
+  expect(s.points.at(-1)?.[1]).toEqual(s.totals);
+});
+it("uses the server union and preserves an unavailable duration", () => {
+  expect(summarize(data, {}, span).totals[3]).toBe(75);
+  expect(summarize({ ...data, activity: null }, {}, span).totals[3]).toBeNaN();
+});
+it("includes both custom dates and rejects reversed bounds", () => {
+  const dates = ["2026-01-05", "2026-01-06"];
+  expect(summarize(data, {}, range("自定义", dates, now)).points.length).toBe(
+    2,
   );
-  expect(report?.cost).toBe("12.43");
-  expect(report?.tools).toEqual([
-    { name: "Codex", cost: "$12.43", tokens: "3.2M", share: 100 },
-  ]);
-});
-it("distinguishes empty results from incompatible output", () => {
-  expect(parseSummary("暂无数据。")).toBeNull();
-  expect(() => parseSummary("")).toThrow();
-});
-it("hides stale and reset quotas", () => {
-  const w = { reset: 100000, remaining: 40, minutes: 300 };
-  const at = new Date(0).toISOString();
-  expect(available(at, w, 1000)).toBe(true);
-  expect(available(at, w, 86400000)).toBe(false);
-  expect(available(at, { ...w, reset: 1 }, 1000)).toBe(false);
+  expect(() => range("自定义", dates.reverse(), now)).toThrow();
 });

@@ -1,6 +1,6 @@
 [package]
 name = "vibe-usage-linux"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Community desktop companion for Vibe Usage on Linux"
 authors = ["Vibe Usage Linux contributors"]
