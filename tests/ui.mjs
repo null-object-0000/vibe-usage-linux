@@ -69,6 +69,11 @@ try {
                 resetsAt: new Date(now + 3600000 * (i ? 40 : 3)).toISOString(),
               })),
             });
+            const signedOut = location.search === "?signedOut";
+            if (signedOut) {
+              localStorage.setItem("choices", JSON.stringify({ cursor: false, grok: true }));
+              window.actions = [];
+            }
             const folded = location.search === "?folded";
             const products = (
               folded
@@ -114,7 +119,7 @@ try {
                         : action === "status"
                           ? {
                               scope: "a",
-                              linked: true,
+                              linked: !signedOut,
                               history: [
                                 {
                                   result: "success",
@@ -177,6 +182,16 @@ try {
             const api = window.__TAURI_INTERNALS__;
             const invoke = api.invoke;
             api.invoke = (cmd, args) => {
+              if (signedOut && args?.action) {
+                window.actions.push(args);
+                if (args.action === "quota") {
+                  return Promise.resolve([
+                    window.recovered
+                      ? quota("grok", 12)
+                      : { ...quota("grok", 12), pauseReason: "proxyNotDetected" },
+                  ]);
+                }
+              }
               if (
                 args?.action === "quota" &&
                 folded &&
@@ -455,13 +470,34 @@ try {
           await p.locator("details summary").click();
           assert.equal(await p.locator(".donut:visible").count(), 5);
           if (classic) {
+            await p.goto("http://localhost/index.html?signedOut");
+            const grok = p.locator('.tabs button[aria-label="Grok"]');
+            await grok.locator(".warning-dot").waitFor();
+            assert.match(await grok.getAttribute("title"), /读取已暂停/);
+            assert.equal(await p.locator("#card-grok .meter").count(), 1);
+            assert.equal(await p.locator("footer button").count(), 2);
+            await p.evaluate(() => {
+              window.recovered = true;
+              window.actions = [];
+            });
+            await p.locator('footer [title="刷新订阅配额"]').click();
+            await p.locator('.tabs button[title="Grok · 查看额度"]').waitFor();
+            assert.equal(await grok.locator(".warning-dot").count(), 0);
+            await p.locator('footer [title="退出桌面端"]').click();
+            const actions = await p.evaluate(() => window.actions);
+            assert.deepEqual(
+              actions.filter((a) => a.action === "quota").map((a) => a.payload),
+              [["grok"]],
+            );
+            assert.ok(actions.some((a) => a.action === "quit"));
+            assert.ok(!actions.some((a) => ["sync", "usage"].includes(a.action)));
             await p.evaluate(() =>
               localStorage.setItem(
                 "choices",
                 JSON.stringify({ claude: false, cursor: false, grok: false }),
               ),
             );
-            await p.reload();
+            await p.goto("http://localhost/index.html");
             await p.waitForSelector("#card-codex");
             assert.ok(
               await p.evaluate(
