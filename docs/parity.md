@@ -1,4 +1,4 @@
-# Linux 0.5.0 对齐记录
+# Linux 0.5.1 对齐记录
 
 参照 [macOS v0.10.4](https://github.com/vibe-cafe/vibe-usage-app/tree/v0.10.4)（94a7744）和 [新版面板示例](https://github.com/vibe-cafe/vibe-usage-app/blob/v0.10.4/docs/demo-1.png)。以下结果区分了模拟数据测试、原生窗口验证及未完成项。尚未做同一账号、相同数据下的双机逐像素比对。
 

@@ -16,7 +16,7 @@
 - **直接下载安装包**，从 [最新版本](https://github.com/null-object-0000/vibe-usage-linux/releases/latest) 下载文件名以 `-amd64.deb` 结尾的文件。在下载目录打开终端，运行下面的命令。请把文件名换成实际下载的版本。
 
   ```sh
-  sudo apt install ./vibe-usage-linux-0.4.0-amd64.deb
+  sudo apt install ./vibe-usage-linux-0.5.1-amd64.deb
   ```
 
 安装完成后，从应用菜单打开 **Vibe Usage Linux**。

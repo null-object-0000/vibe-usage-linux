@@ -1289,7 +1289,7 @@ function App() {
               </details>
             </section>
             <section>
-              <h2>Vibe Usage Linux 0.5.0</h2>
+              <h2>Vibe Usage Linux 0.5.1</h2>
               <p>
                 内置 Node {status.node} · CLI {status.version}
               </p>
