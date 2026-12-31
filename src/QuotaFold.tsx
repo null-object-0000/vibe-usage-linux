@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { names, type Quota } from "./api";
-import { alertFor, quotaMessage, remainder } from "./pace";
+import { alertFor, quotaAge, quotaMessage, remainder } from "./pace";
 import { glyphs } from "./glyphs";
 
 // The desktop panel can be shorter than the subscription list. Prefer below
@@ -64,7 +64,7 @@ export function QuotaFold({
     const q = quotas[id];
     const windows =
       q?.meters.filter((m) => m.id !== "on-demand").slice(0, 2) ?? [];
-    return { id, q, windows, alert: alertFor(q) };
+    return { id, q, windows, alert: alertFor(q), age: quotaAge(q) };
   });
   const count = Math.max(1, ...rows.map((row) => row.windows.length));
   return (
@@ -107,7 +107,7 @@ export function QuotaFold({
               className="fold-grid"
               style={{ gridTemplateColumns: "auto repeat(" + count + ",auto)" }}
             >
-              {rows.map(({ id, q, windows, alert }) => (
+              {rows.map(({ id, q, windows, alert, age }) => (
                 <div className="fold-item" key={id}>
                   <span>{names[id]}</span>
                   {Array.from({ length: count }, (_, i) => {
@@ -134,6 +134,9 @@ export function QuotaFold({
                       </small>
                     );
                   })}
+                  {age && (
+                    <small style={{ gridColumn: "1 / -1" }}>{age.note}</small>
+                  )}
                 </div>
               ))}
             </div>

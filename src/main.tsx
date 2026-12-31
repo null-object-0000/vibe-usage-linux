@@ -1,7 +1,15 @@
+import { QuotaReads } from "./quotaReads";
 import { QuotaFold, useQuotaPopover } from "./QuotaFold";
 import { watchedSkin, type SkinRead } from "./packages";
 import { applySkin, loadSkin } from "./activeSkin";
-import { codexPlan, classicRows, alertFor, pace, quotaMessage } from "./pace";
+import {
+  codexPlan,
+  classicRows,
+  alertFor,
+  pace,
+  quotaAge,
+  quotaMessage,
+} from "./pace";
 import { Sources } from "./Sources";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { createRoot } from "react-dom/client";
@@ -89,6 +97,7 @@ function Meter({
   const high = alert.tone !== "neutral";
   const [above, flip] = useState(false);
   const popover = useQuotaPopover(!classic);
+  const age = quotaAge(q);
   const badge = q?.pauseReason
     ? "暂停读取"
     : stale
@@ -97,9 +106,11 @@ function Meter({
         ? alert.tone === "red"
           ? "快用完"
           : "偏快"
-        : q?.source === "local"
-          ? "本地快照"
-          : "";
+        : age?.old
+          ? "显示上次读取的额度"
+          : q?.source === "local"
+            ? "本地快照"
+            : "";
   const credits =
     id === "codex" && q?.source === "live" && !stale && q.status === "ok"
       ? q.resetCreditsCount
@@ -150,10 +161,12 @@ function Meter({
           )}
           {!classic && badge && (
             <small
-              className={"badge " + (high ? alert.tone : "muted")}
+              className={
+                "badge " + (high && !q?.pauseReason ? alert.tone : "muted")
+              }
               title={badge}
             >
-              {q?.pauseReason ? "Ⅱ" : high ? "!" : "◷"}
+              {q?.pauseReason ? "Ⅱ" : high || age?.old ? "!" : "◷"}
             </small>
           )}
         </button>
@@ -302,11 +315,9 @@ function Meter({
           {alert.comment && (
             <span className={"row " + alert.tone}>{alert.comment}</span>
           )}
-          {q?.meters.length ? q.message : info}
+          {q?.meters.length ? (classic || !age ? q.message : null) : info}
           {!classic && at && (
-            <span className="quota-note">
-              {stamp(at)} {q?.source === "local" ? "本地快照" : ""}
-            </span>
+            <span className="quota-note">{age?.note ?? stamp(at)}</span>
           )}
           {classic && canRepair && (
             <button onClick={repair}>{repairLabel}</button>
@@ -455,6 +466,9 @@ function App() {
   );
   const [live, setLive] = useState(() => preference("live", false));
   const [tray, setTray] = useState(() => preference("tray", [false, false]));
+  const [showQuotaSection, setShowQuotaSection] = useState(() =>
+    preference("showQuotaSection", true),
+  );
   const [used, setUsed] = useState(() => preference("used", false));
   const account = useRef("");
   const linkedRef = useRef(false);
@@ -511,29 +525,41 @@ function App() {
     localStorage.setItem("order", JSON.stringify(next));
   }
   const focused =
-    !classic && selected.length > 1 && selected.includes(subscription)
+    showQuotaSection &&
+    !classic &&
+    selected.length > 1 &&
+    selected.includes(subscription)
       ? subscription
       : "";
   useEffect(() => {
     if (subscription && !focused) selectSubscription("");
   }, [subscription, focused]);
   const [refreshing, refresh] = useState<string[]>([]);
-  async function load(only?: string) {
-    const n = ++seq.current;
-    refresh(only ? [only] : selected);
+  const reads = useRef(new QuotaReads());
+  async function load(only?: string, manual = true) {
+    // A row retry must not invalidate other products still in flight.
+    const n = only ? seq.current : ++seq.current;
+    if (manual && !only) refresh(selected);
     try {
-      await readQuotas(n, only);
+      await readQuotas(n, manual, only);
     } finally {
-      if (seq.current === n) refresh([]);
+      if (seq.current === n && !only) refresh([]);
     }
   }
-  async function readQuotas(n: number, only?: string) {
+  async function readQuotas(n: number, manual: boolean, only?: string) {
+    const visible =
+      settings ||
+      ((showQuotaSection || !!skin) &&
+        (manual || (await call<boolean>("panelVisible"))));
+    if (n !== seq.current) return;
     const [s, snapshot] = await Promise.all([
-      call<Status>("status"),
-      invoke<Snapshot | null>("local_status"),
+      call<Status>("status", { skipQuotas: !visible }),
+      visible ? invoke<Snapshot | null>("local_status") : null,
     ]);
     if (n !== seq.current) return;
     if (account.current && account.current !== s.scope) {
+      if (only) return load();
+      reads.current = new QuotaReads();
       change({});
       selectSubscription("");
       setQuotas({});
@@ -542,6 +568,11 @@ function App() {
     account.current = s.scope;
     linkedRef.current = s.linked;
     setStatus(s);
+    if (!s.linked && !settings) void call("title", "");
+    if (!visible) {
+      if (!showQuotaSection && !skin) setQuotas({});
+      return;
+    }
     const local: Record<string, Quota> = {};
     if (snapshot)
       local.codex = {
@@ -557,38 +588,42 @@ function App() {
         })),
       };
     if (s.claude) local.claude = s.claude;
-    if (!s.linked && !settings) void call("title", "");
-    if (settings && page !== 1) {
+    if (settings && (page !== 1 || (!showQuotaSection && !skin))) {
       setQuotas(local);
       return;
     }
+    const ids = [
+      ...["codex", "claude"].filter((id) => choices[id] ?? !!local[id]),
+      ...s.products.filter((x) => enabled(x.id, s)).map((x) => x.id),
+    ].filter((id) => !only || only === id);
+    refresh((active) => (only ? [...new Set([...active, ...ids])] : ids));
     if (!only)
-      setQuotas((prev) => ({
-        ...prev,
-        ...local,
-        codex: local.codex,
-        claude: local.claude,
-      }));
+      setQuotas((prev) =>
+        Object.fromEntries(ids.map((id) => [id, prev[id] ?? local[id]])),
+      );
     await Promise.all(
-      ["codex", "claude"].map(async (id) => {
-        if (only && id !== only) return;
-        if (
-          !(id === "codex" ? live : claudeLive) ||
-          !(choices[id] ?? !!local[id])
-        ) {
-          if (only === id) setQuotas((prev) => ({ ...prev, [id]: local[id] }));
-          return;
-        }
-        const current = await call<Quota | null>(id).catch(() => null);
-        if (seq.current !== n) return;
-        if (current)
-          local[id] =
-            id === "codex"
+      ids.map(async (id) => {
+        const native = id === "codex" || id === "claude";
+        const fetch = async (): Promise<Quota> => {
+          if (!native) {
+            const result = (await call<Quota[]>("quota", [id])).find(
+              (q) => q.id === id,
+            );
+            if (!result) throw new Error("读取额度失败");
+            return result;
+          }
+          const current = await call<Quota | null>(id).catch(() => null);
+          if (current)
+            return id === "codex"
               ? { ...current, planLabel: codexPlan(current.planLabel) }
               : current;
-        else if (local[id]) local[id].message = "实时查询不可用，显示最近快照";
-        else
-          local[id] = {
+          if (local[id])
+            return {
+              ...local[id],
+              message: "实时查询不可用，显示最近快照",
+              liveFailed: true,
+            };
+          return {
             id,
             source: "",
             status: "missing",
@@ -596,21 +631,23 @@ function App() {
             fetchedAt: "",
             message: "未获取额度，请检查客户端登录",
           };
-        setQuotas((prev) => ({ ...prev, [id]: local[id] }));
+        };
+        const value =
+          native && !(id === "codex" ? live : claudeLive)
+            ? local[id]
+            : await reads.current.read(id, manual, fetch).catch(() => ({
+                id,
+                source: "",
+                status: "unavailable",
+                meters: [],
+                fetchedAt: "",
+                message: "读取额度失败",
+              }));
+        if (n !== seq.current) return;
+        setQuotas((prev) => ({ ...prev, [id]: value }));
+        refresh((active) => active.filter((item) => item !== id));
       }),
     );
-    if (seq.current !== n) return;
-    const ids = s.products
-      .filter((x) => (!only || only === x.id) && enabled(x.id, s))
-      .map((x) => x.id);
-    if (ids.length) {
-      const results = await call<Quota[]>("quota", ids);
-      if (seq.current === n)
-        setQuotas((prev) => ({
-          ...(only ? prev : local),
-          ...Object.fromEntries(results.map((q) => [q.id, q])),
-        }));
-    }
   }
   async function act(action: string, payload: unknown = null) {
     if (busy) return;
@@ -672,11 +709,22 @@ function App() {
       classic,
       live,
       claudeLive,
+      showQuotaSection,
       tray,
       used,
     }))
       localStorage.setItem(key, JSON.stringify(v));
-  }, [theme, order, choices, classic, live, claudeLive, tray, used]);
+  }, [
+    theme,
+    order,
+    choices,
+    classic,
+    live,
+    claudeLive,
+    showQuotaSection,
+    tray,
+    used,
+  ]);
   useEffect(() => {
     if (!settings) void call("dock", preference("dock", true)).catch(() => {});
     invoke<boolean>("autostart")
@@ -684,23 +732,31 @@ function App() {
       .catch(() => fail("无法读取自启设置"));
   }, []);
   useEffect(() => {
-    const update = () => load().catch((e) => fail(String(e)));
+    const update = () => load(undefined, false).catch((e) => fail(String(e)));
     update();
-    const timer = setInterval(() => {
+    // Background usage updates must neither start nor supersede a quota read.
+    const updateUsage = async () => {
       bump((x) => x + 1);
-      update();
-    }, 300000);
+      const n = seq.current;
+      try {
+        const next = await call<Status>("status", { skipQuotas: true });
+        if (seq.current !== n) return;
+        if (next.scope !== account.current) return update();
+        setStatus((prev) => ({ ...next, claude: prev?.claude }));
+      } catch (e) {
+        fail(String(e));
+      }
+    };
+    const timer = setInterval(updateUsage, 300000);
     const opened = listen("panel-open", () => {
+      if (!settings) update();
       selectSubscription("");
       if (!settings)
         document
           .querySelectorAll("details[open]")
           .forEach((el) => el.removeAttribute("open"));
     });
-    const synced = listen("synced", () => {
-      bump((x) => x + 1);
-      update();
-    });
+    const synced = listen("synced", updateUsage);
     const native = listen("native", () => {
       setSkin("");
       setFollowId("");
@@ -724,7 +780,7 @@ function App() {
       void native.then((f) => f());
       void unlisten.then((f) => f());
     };
-  }, [choices, live, claudeLive, page]);
+  }, [choices, live, claudeLive, page, showQuotaSection, !!skin]);
   useEffect(() => {
     if (!ticket) return;
     let alive = true;
@@ -767,6 +823,7 @@ function App() {
       setClaudeLive(preference("claudeLive", false));
 
       setTray(preference("tray", [false, false]));
+      setShowQuotaSection(preference("showQuotaSection", true));
       setUsed(preference("used", false));
       reorder(preference("order", Object.keys(names)));
       pick(preference("choices", {}));
@@ -782,6 +839,7 @@ function App() {
           "classic",
           "live",
           "claudeLive",
+          "showQuotaSection",
 
           "tray",
           "used",
@@ -789,6 +847,11 @@ function App() {
         ].includes(e.key)
       )
         return;
+      if (e.key === "reload") {
+        ++seq.current;
+        reads.current = new QuotaReads();
+        setQuotas({});
+      }
       clearTimeout(timer);
       timer = window.setTimeout(read, 80);
     };
@@ -1078,9 +1141,18 @@ function App() {
             <section>
               <h2>订阅配额</h2>
               <p>
-                启用后每 5 分钟读取。Codex 和 Claude
+                打开面板时自动读取，1
+                分钟内复用结果。自定义皮肤仍会读取额度。Codex 和 Claude
                 默认使用本机记录，其他产品由官方 CLI 查询。
               </p>
+              <label className="row">
+                显示订阅配额
+                <input
+                  type="checkbox"
+                  checked={showQuotaSection}
+                  onChange={(e) => setShowQuotaSection(e.target.checked)}
+                />
+              </label>
               <label className="row">
                 显示已用比例
                 <input
@@ -1314,139 +1386,143 @@ function App() {
         </>
       ) : (
         <>
-          <section>
-            <div className="row">
-              <h2>订阅配额{used ? " · 已用" : ""}</h2>
-              {(!classic || status.linked) && (
-                <button
-                  title="刷新额度与用量"
-                  disabled={!!busy}
-                  onClick={() => act("refresh")}
-                >
-                  {busy ? "读取中…" : "⟳"}
-                </button>
-              )}
-            </div>
-            {classic && (
-              <nav className="tabs" aria-label="订阅产品">
-                {activeTab && (
-                  <span
-                    className="tab-marker"
-                    style={{
-                      transform:
-                        "translateX(" +
-                        selected.indexOf(activeTab) * 36 +
-                        "px)",
-                    }}
-                  />
-                )}
-                {tabs.map((id) => (
+          {showQuotaSection && (
+            <section>
+              <div className="row">
+                <h2>订阅配额{used ? " · 已用" : ""}</h2>
+                {(!classic || status.linked) && (
                   <button
-                    key={id}
-                    aria-label={names[id]}
-                    draggable
-                    onDragStart={(e) =>
-                      e.dataTransfer.setData("text/plain", id)
-                    }
+                    title="刷新额度与用量"
+                    disabled={!!busy}
+                    onClick={() => act("refresh")}
+                  >
+                    {busy ? "读取中…" : "⟳"}
+                  </button>
+                )}
+              </div>
+              {classic && (
+                <nav className="tabs" aria-label="订阅产品">
+                  {activeTab && (
+                    <span
+                      className="tab-marker"
+                      style={{
+                        transform:
+                          "translateX(" +
+                          selected.indexOf(activeTab) * 36 +
+                          "px)",
+                      }}
+                    />
+                  )}
+                  {tabs.map((id) => (
+                    <button
+                      key={id}
+                      aria-label={names[id]}
+                      draggable
+                      onDragStart={(e) =>
+                        e.dataTransfer.setData("text/plain", id)
+                      }
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        dropTab(e.dataTransfer.getData("text/plain"), id);
+                      }}
+                      className={enabled(id) ? "" : "dim"}
+                      aria-pressed={activeTab === id}
+                      title={
+                        names[id] +
+                        " · " +
+                        (!enabled(id)
+                          ? "未启用"
+                          : refreshing.includes(id)
+                            ? "正在读取…"
+                            : quotas[id]?.pauseReason
+                              ? "读取已暂停"
+                              : quotas[id]?.status === "ok"
+                                ? "查看额度"
+                                : quotaMessage(quotas[id]))
+                      }
+                      onClick={() => {
+                        if (!enabled(id)) return setSettings(true, 2);
+                        setTab(id);
+                        revealCard(id, true);
+                      }}
+                    >
+                      <Logo id={id} />
+                      {enabled(id) &&
+                        !refreshing.includes(id) &&
+                        quotas[id] &&
+                        (quotas[id].status !== "ok" ||
+                          quotas[id].pauseReason) && (
+                          <span
+                            className="warning-dot"
+                            aria-label={
+                              quotas[id].pauseReason
+                                ? "读取已暂停"
+                                : "额度读取异常"
+                            }
+                          />
+                        )}
+                    </button>
+                  ))}
+                  <span
+                    className="tab-tail"
                     onDragOver={(e) => e.preventDefault()}
                     onDrop={(e) => {
                       e.preventDefault();
-                      dropTab(e.dataTransfer.getData("text/plain"), id);
+                      dropTab(e.dataTransfer.getData("text/plain"));
                     }}
-                    className={enabled(id) ? "" : "dim"}
-                    aria-pressed={activeTab === id}
-                    title={
-                      names[id] +
-                      " · " +
-                      (!enabled(id)
-                        ? "未启用"
-                        : refreshing.includes(id)
-                          ? "正在读取…"
-                          : quotas[id]?.pauseReason
-                            ? "读取已暂停"
-                            : quotas[id]?.status === "ok"
-                              ? "查看额度"
-                              : quotaMessage(quotas[id]))
-                    }
-                    onClick={() => {
-                      if (!enabled(id)) return setSettings(true, 2);
-                      setTab(id);
-                      revealCard(id, true);
-                    }}
+                  />
+                  <button
+                    aria-label="订阅配额设置"
+                    onClick={() => setSettings(true, 2)}
                   >
-                    <Logo id={id} />
-                    {enabled(id) &&
-                      !refreshing.includes(id) &&
-                      quotas[id] &&
-                      (quotas[id].status !== "ok" ||
-                        quotas[id].pauseReason) && (
-                        <span
-                          className="warning-dot"
-                          aria-label={
-                            quotas[id].pauseReason ? "读取已暂停" : "额度读取异常"
-                          }
-                        />
-                      )}
+                    ⚙
                   </button>
-                ))}
-                <span
-                  className="tab-tail"
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    dropTab(e.dataTransfer.getData("text/plain"));
-                  }}
-                />
-                <button
-                  aria-label="订阅配额设置"
-                  onClick={() => setSettings(true, 2)}
-                >
-                  ⚙
+                </nav>
+              )}
+              <div
+                className="providers"
+                ref={strip}
+                tabIndex={classic && selected.length > 2 ? 0 : undefined}
+                onWheel={() => (scrollTarget.current = false)}
+                onPointerDown={() => (scrollTarget.current = false)}
+                onKeyDown={() => (scrollTarget.current = false)}
+                onScroll={(e) => {
+                  if (!classic || scrollTarget.current || selected.length <= 2)
+                    return;
+                  const el = e.currentTarget;
+                  const pos =
+                    el.scrollLeft + el.clientWidth >= el.scrollWidth - 1
+                      ? selected.length - 1
+                      : Math.round(el.scrollLeft / ((el.clientWidth + 8) / 2));
+                  if (selected[pos]) setTab(selected[pos]);
+                }}
+              >
+                {(folded ? selected.slice(0, 3) : selected).map(renderMeter)}
+              </div>
+              {!selected.length && (
+                <button onClick={() => setSettings(true, 2)}>
+                  选择要显示的订阅
                 </button>
-              </nav>
-            )}
-            <div
-              className="providers"
-              ref={strip}
-              tabIndex={classic && selected.length > 2 ? 0 : undefined}
-              onWheel={() => (scrollTarget.current = false)}
-              onPointerDown={() => (scrollTarget.current = false)}
-              onKeyDown={() => (scrollTarget.current = false)}
-              onScroll={(e) => {
-                if (!classic || scrollTarget.current || selected.length <= 2)
-                  return;
-                const el = e.currentTarget;
-                const pos =
-                  el.scrollLeft + el.clientWidth >= el.scrollWidth - 1
-                    ? selected.length - 1
-                    : Math.round(el.scrollLeft / ((el.clientWidth + 8) / 2));
-                if (selected[pos]) setTab(selected[pos]);
-              }}
-            >
-              {(folded ? selected.slice(0, 3) : selected).map(renderMeter)}
-            </div>
-            {!selected.length && (
-              <button onClick={() => setSettings(true, 2)}>
-                选择要显示的订阅
-              </button>
-            )}
-            {folded && (
-              <>
-                <QuotaFold
-                  ids={selected.slice(3)}
-                  quotas={quotas}
-                  used={used}
-                  open={more}
-                  toggle={() => expand(!more)}
-                />
-                {more && (
-                  <div id="more-quotas" className="more-quotas">
-                    {selected.slice(3).map(renderMeter)}
-                  </div>
-                )}
-              </>
-            )}
-          </section>
+              )}
+              {folded && (
+                <>
+                  <QuotaFold
+                    ids={selected.slice(3)}
+                    quotas={quotas}
+                    used={used}
+                    open={more}
+                    toggle={() => expand(!more)}
+                  />
+                  {more && (
+                    <div id="more-quotas" className="more-quotas">
+                      {selected.slice(3).map(renderMeter)}
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          )}
           {status.linked && !ticket ? (
             <Dashboard
               key={status.scope}
@@ -1583,7 +1659,7 @@ function App() {
                     : "立即同步"}
               </button>
             )}
-            {classic && !status.linked && (
+            {classic && showQuotaSection && !status.linked && (
               <button
                 title="刷新订阅配额"
                 disabled={!!busy}

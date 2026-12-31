@@ -152,7 +152,7 @@ function secret(operation, input) {
     },
   ).trim();
 }
-function status() {
+function status(skipQuotas) {
   const check = readCheck(dir);
   const profile = join(process.env.CLAUDE_CONFIG_DIR || home, ".claude.json");
   return {
@@ -171,7 +171,7 @@ function status() {
     update: autoUpdateOn()
       ? (CHECK_RESULTS[check.result]?.(check.version) ?? "尚无检查结果")
       : "CLI 已关闭自动更新",
-    claude: claude(read(profile)),
+    claude: skipQuotas ? undefined : claude(read(profile)),
     hasClaude: existsSync(profile),
     products: JSON.parse(launch(cli, ["quota", "discover", "--json"])).products,
   };
@@ -400,7 +400,7 @@ async function main(action, payload) {
       write(credentialFile, { region: payload.region });
       return true;
     case "status":
-      return status();
+      return status(payload?.skipQuotas);
     case "sources": {
       if (payload) {
         const { source, path, remove } = payload;
