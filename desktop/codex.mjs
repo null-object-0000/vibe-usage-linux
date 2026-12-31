@@ -87,7 +87,7 @@ export async function liveCodex() {
       }
     });
     send("initialize", 1, {
-      clientInfo: { name: "vibe_usage_linux", version: "0.5.1" },
+      clientInfo: { name: "vibe_usage_linux", version: "0.5.2" },
     });
   });
 }

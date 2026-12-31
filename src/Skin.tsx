@@ -95,7 +95,7 @@ function snapshot({
       appearance: getComputedStyle(document.documentElement).colorScheme,
       quotaDisplayMode: used ? "used" : "remaining",
       cnyPerUsd,
-      appVersion: "0.5.1",
+      appVersion: "0.5.2",
     },
     sync: sync ?? { state: "idle", lastSuccessAt: null },
     app: { platform: "linux", updateAvailable: false, updateVersion: null },

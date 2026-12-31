@@ -2,7 +2,7 @@
 
 [返回使用首页](../README.md)
 
-以下说明适用于当前 Linux 源码，交互和统计口径参考 [macOS v0.10.5](https://github.com/vibe-cafe/vibe-usage-app/tree/v0.10.5)。安装包包含 Node.js 24.24.0 和官方 CLI 0.15.28。
+以下说明适用于 Linux 0.5.2，交互和统计口径参考 [macOS v0.10.5](https://github.com/vibe-cafe/vibe-usage-app/tree/v0.10.5)。安装包包含 Node.js 24.24.0 和官方 CLI 0.15.28。
 
 ## 同步与隐私
 
