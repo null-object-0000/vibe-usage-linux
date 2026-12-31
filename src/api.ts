@@ -13,6 +13,7 @@ export type Quota = {
   planLabel?: string;
   resetCreditsCount?: number;
   refreshing?: boolean;
+  liveFailed?: boolean;
   extraUsage?: {
     enabled: boolean;
     spend: number;

@@ -113,6 +113,8 @@ export function quotaMessage(q?: Quota) {
     loginRefreshFailed: "登录刷新失败",
     programNotFound: "未安装",
     programOutdated: "请更新客户端",
+    programNoAnswer: "没有返回额度",
+    internalError: "读取额度失败",
     timedOut: "读取超时",
     unreachable: "无法连接",
     httpStatus: "接口错误 " + (q.httpStatus ?? ""),
@@ -211,4 +213,35 @@ export function skinReadState(q: Quota) {
     return "loginExpired";
   if (q.status === "no_data" && !q.failureReason) return "normal";
   return "readFailed";
+}
+
+export function quotaAge(q?: Quota, now = Date.now()) {
+  if (!q?.meters.length || q.status !== "ok") return;
+  const failed = q.liveFailed || q.failureReason || q.pauseReason;
+  if (!failed && q.source === "live") return;
+  const age = now - Date.parse(q.dataAsOf || q.fetchedAt);
+  if (!Number.isFinite(age)) return;
+  const minutes = Math.floor(age / 60000);
+  const when =
+    minutes < 1
+      ? "刚刚"
+      : minutes < 60
+        ? minutes + " 分钟前"
+        : minutes < 1440
+          ? Math.floor(minutes / 60) + " 小时前"
+          : Math.floor(minutes / 1440) + " 天前";
+  const current = q.meters.some(
+    (m) =>
+      m.id !== "on-demand" && (!m.resetsAt || Date.parse(m.resetsAt) > now),
+  );
+  return {
+    old: !!failed && current && minutes >= 30 && minutes < 1440,
+    note: [
+      q.source === "local" ? "本地快照" : "",
+      when + "读取",
+      failed ? quotaMessage(q) : "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  };
 }

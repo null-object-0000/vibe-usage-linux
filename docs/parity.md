@@ -1,4 +1,23 @@
-# Linux 0.5.1 对齐记录
+# Linux 对齐记录
+
+## 2027-01-01 上游复核（待审核）
+
+### 功能
+
+- [macOS v0.10.5](https://github.com/vibe-cafe/vibe-usage-app/releases/tag/v0.10.5) 和默认分支 main 同为 `049f8f30454cbb1bfc9939620e373dc2b93f6cff`。上次提前适配的未登录经典页脚已正式发布。本次未发现正式版之外的新提交。macOS 26 图标打包及发版脚本不适用于 Linux。
+- [npm 官方 CLI 0.15.28](https://www.npmjs.com/package/@vibe-cafe/vibe-usage/v/0.15.28) 更新了 Antigravity 读取与回退、Gemini CLI 重复消息及 Token 解析。核对清单、锁文件 SHA-512 和内置运行时版本。隔离环境中 `quota discover --json` 返回六个产品，`quota fetch --json --product zcode` 在无密钥时仅返回 ZCode 的 `missing_credentials`，两者均为 schemaVersion 1。未启动真实 Antigravity 或查询供应商，未用真实 Gemini 历史核算。
+- 对照 [RateLimitCoordinator](https://github.com/vibe-cafe/vibe-usage-app/blob/v0.10.5/VibeUsage/Services/RateLimitCoordinator.swift)、AppState 和 [协调器测试](https://github.com/vibe-cafe/vibe-usage-app/blob/v0.10.5/Tests/VibeUsageTests/RateLimitCoordinatorTests.swift)。打开面板时按产品复用一分钟内的结果，手动刷新跳过冷却，隐藏后允许进行中的读取完成。定时用量刷新与后台同步不再触发常规配额轮询。Linux 通过独立子进程逐项返回，关闭产品时忽略其迟到的结果，不强杀进程。设置页保留本机检测和外观预览。
+
+### 界面与回归
+
+- 对照 [ModernQuotaRows](https://github.com/vibe-cafe/vibe-usage-app/blob/v0.10.5/VibeUsage/Views/Modern/ModernQuotaRows.swift)、QuotaPanelDisplayTests、ModernQuotaFormatTests 和官方[默认态](https://github.com/vibe-cafe/vibe-usage-app/blob/v0.10.5/docs/demo-1.png)、[筛选态](https://github.com/vibe-cafe/vibe-usage-app/blob/v0.10.5/docs/demo-2.png)。核对四行配额、订阅筛选、四列指标、曲线和页脚。模拟数据的周期、预警与曲线不同。官方图只覆盖深色新版，旧读数提示依据源码和测试。
+- 新版悬浮详情和折叠列表显示旧读数年龄及失败原因。有效额度在读取失败且已有半小时历史时显示灰色感叹号，暂停和用量预警优先。关闭「显示订阅配额」后原生面板隐藏卡片并跳过查询，皮肤仍可显示配额。
+- 隔离 HOME、XDG 和 CLI 配置。Chromium 模拟桌面接口覆盖明暗主题、新版和经典面板、七页设置、皮肤预览及报错。验证隐藏启动、慢响应独立返回、收起后完成、快速重开、手动刷新、读取中禁用另一产品、换号清除旧值及关闭配额后切回原生面板。
+- 回归通过：`npm test`（34 项 Vitest、20 项 Node）、`npm run build`、`node tests/ui.mjs`（8 组）、Rust `cargo fmt --check`、`cargo check --locked` 和 `cargo test --locked`（4 项）。首轮新增用例误将高用量预警当作灰标，并假设切回原生会重置开关。修正模拟数据和断言后全量界面回归通过。
+- 原生窗口补测通过。在隔离的 HOME、XDG、D-Bus 和 Xvfb 会话中，使用 `cargo build --locked --features custom-protocol` 构建的 Tauri/WebKitGTK 程序，在临时副本中以模拟桥接替代 CLI。以 `--hidden` 启动时状态请求带 `skipQuotas: true`，未读取配额。通过第二实例打开主窗口，在模拟 Grok 查询返回前按 Esc 收起。两秒延迟结束后再次打开，显示剩余 88% 和灰色感叹号（31 分钟前的缓存，实时查询超时）。两次打开共一次 Grok 查询。
+- 未验证 Wayland 实体桌面、字体与高分屏定位、触控板惯性、真实登录切换、密钥环、网络恢复和原生皮肤进程崩溃。下表其余未完成项继续保留。
+
+## Linux 0.5.1 基线
 
 参照 [macOS v0.10.4](https://github.com/vibe-cafe/vibe-usage-app/tree/v0.10.4)（94a7744）和 [新版面板示例](https://github.com/vibe-cafe/vibe-usage-app/blob/v0.10.4/docs/demo-1.png)。以下结果区分了模拟数据测试、原生窗口验证及未完成项。尚未做同一账号、相同数据下的双机逐像素比对。
 

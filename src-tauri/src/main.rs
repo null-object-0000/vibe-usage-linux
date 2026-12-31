@@ -92,6 +92,12 @@ async fn desktop(
             window.start_dragging().map_err(|e| e.to_string())?;
             return Ok(true.into());
         }
+        "panelVisible" => {
+            return window
+                .is_visible()
+                .map(Into::into)
+                .map_err(|e| e.to_string())
+        }
         "hide" => {
             window.hide().map_err(|e| e.to_string())?;
             return Ok(true.into());
@@ -181,11 +187,12 @@ fn open_settings(app: &AppHandle, page: u64) -> Result<(), String> {
 fn show(app: &AppHandle) {
     use tauri::Emitter;
     if let Some(w) = app.get_webview_window("main") {
-        if !w.is_visible().unwrap_or(false) {
-            let _ = w.emit("panel-open", ());
-        }
+        let opening = !w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false);
         let _ = w.unminimize();
         let _ = w.show();
+        if opening {
+            let _ = w.emit("panel-open", ());
+        }
         let _ = w.set_focus();
     }
 }

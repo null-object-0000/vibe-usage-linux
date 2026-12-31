@@ -71,14 +71,28 @@ try {
             });
             const signedOut = location.search === "?signedOut";
             if (signedOut) {
-              localStorage.setItem("choices", JSON.stringify({ cursor: false, grok: true }));
+              localStorage.setItem(
+                "choices",
+                JSON.stringify({ cursor: false, grok: true }),
+              );
               window.actions = [];
             }
             const folded = location.search === "?folded";
+            const slow = location.search === "?slow";
+            if (slow)
+              localStorage.setItem(
+                "choices",
+                JSON.stringify({ antigravity: true }),
+              );
+            window.hiddenPanel = slow;
+            window.events = {};
+            window.reads = [];
             const products = (
-              folded
-                ? ["cursor", "grok", "kimi-code", "zcode"]
-                : ["cursor", "grok"]
+              slow
+                ? ["cursor", "antigravity"]
+                : folded
+                  ? ["cursor", "grok", "kimi-code", "zcode"]
+                  : ["cursor", "grok"]
             ).map((id) => ({
               id,
               detected: true,
@@ -88,7 +102,7 @@ try {
             };
             window.__TAURI_INTERNALS__ = {
               metadata: { currentWebview: { label }, currentWindow: { label } },
-              transformCallback: () => 1,
+              transformCallback: (handler) => handler,
               invoke: async (cmd, { action, payload } = {}) =>
                 action === "codex"
                   ? {
@@ -118,7 +132,7 @@ try {
                           }
                         : action === "status"
                           ? {
-                              scope: "a",
+                              scope: window.scope ?? "a",
                               linked: !signedOut,
                               history: [
                                 {
@@ -155,7 +169,7 @@ try {
                               ? { supported: [], roots: {}, sources: [] }
                               : action === "usage"
                                 ? {
-                                    scope: "a",
+                                    scope: window.scope ?? "a",
                                     buckets: [
                                       1, 3, 1, 2, 4, 5, 1, 0, 0, 0, 0, 0, 0, 0,
                                       1, 6, 7, 1, 0, 1, 10, 9,
@@ -182,13 +196,48 @@ try {
             const api = window.__TAURI_INTERNALS__;
             const invoke = api.invoke;
             api.invoke = (cmd, args) => {
+              if (cmd === "plugin:event|listen") {
+                window.events[args.event] = args.handler;
+                return Promise.resolve(1);
+              }
+              if (args?.action === "panelVisible")
+                return Promise.resolve(!window.hiddenPanel);
+              if (
+                cmd === "local_status" ||
+                ["quota", "codex", "claude"].includes(args?.action)
+              )
+                window.reads.push(args?.payload?.[0] || args?.action || cmd);
+              if (slow && args?.action === "quota") {
+                const [id] = args.payload;
+                if (id === "antigravity")
+                  return new Promise((resolve) => {
+                    window.finishSlow = (left = 8) =>
+                      resolve([quota(id, left)]);
+                  });
+                return Promise.resolve([
+                  {
+                    ...quota(
+                      id,
+                      window.reads.filter((x) => x === id).length === 1
+                        ? 90
+                        : 10,
+                    ),
+                    source: "cache",
+                    failureReason: "timedOut",
+                    dataAsOf: new Date(now - 31 * 60000).toISOString(),
+                  },
+                ]);
+              }
               if (signedOut && args?.action) {
                 window.actions.push(args);
                 if (args.action === "quota") {
                   return Promise.resolve([
                     window.recovered
                       ? quota("grok", 12)
-                      : { ...quota("grok", 12), pauseReason: "proxyNotDetected" },
+                      : {
+                          ...quota("grok", 12),
+                          pauseReason: "proxyNotDetected",
+                        },
                   ]);
                 }
               }
@@ -198,7 +247,8 @@ try {
                 args.payload.length === 1 &&
                 args.payload[0] === "grok"
               )
-                window.retried = true;
+                window.retried =
+                  (window.grokReads = (window.grokReads ?? 0) + 1) > 1;
               if (args?.action === "previewData")
                 return Promise.resolve({
                   html: '<a href="https://example.invalid/secret">blocked</a>\n<script>throw new Error("private detail")</script>\n<script>vibeUsage.action("quit",{private:"argument"})</script>',
@@ -490,7 +540,9 @@ try {
               [["grok"]],
             );
             assert.ok(actions.some((a) => a.action === "quit"));
-            assert.ok(!actions.some((a) => ["sync", "usage"].includes(a.action)));
+            assert.ok(
+              !actions.some((a) => ["sync", "usage"].includes(a.action)),
+            );
             await p.evaluate(() =>
               localStorage.setItem(
                 "choices",
@@ -508,6 +560,82 @@ try {
             );
           }
           if (!classic) {
+            await p.goto("http://localhost/index.html?slow");
+            await p.locator(".metrics").waitFor();
+            assert.deepEqual(await p.evaluate(() => window.reads), []);
+            await p.evaluate(() => {
+              window.hiddenPanel = false;
+              window.events["panel-open"]();
+            });
+            await p.locator("#card-cursor .badge.muted").waitFor();
+            await p.locator("#card-cursor .brand").hover();
+            await p
+              .locator("#card-cursor .quota-note")
+              .getByText(/31 分钟前读取 · 读取超时/)
+              .waitFor();
+            assert.equal(
+              await p.locator("#card-antigravity .meter").count(),
+              0,
+            );
+            await p.evaluate(() => {
+              window.hiddenPanel = true;
+              window.finishSlow();
+            });
+            await p.locator("#card-antigravity .meter").waitFor();
+            await p.evaluate(() => {
+              window.hiddenPanel = false;
+              window.events["panel-open"]();
+            });
+            await p.waitForFunction(
+              () =>
+                window.reads.filter((x) => x === "local_status").length === 2,
+            );
+            assert.equal(
+              await p.evaluate(
+                () => window.reads.filter((x) => x === "antigravity").length,
+              ),
+              1,
+            );
+            await p.locator('[title="刷新额度与用量"]').click();
+            await p.waitForFunction(
+              () =>
+                window.reads.filter((x) => x === "antigravity").length === 2,
+            );
+            await p.locator("#card-cursor .badge.red").waitFor();
+            await p.evaluate(() => {
+              localStorage.setItem(
+                "choices",
+                JSON.stringify({ antigravity: true, cursor: false }),
+              );
+              window.dispatchEvent(
+                new StorageEvent("storage", { key: "choices" }),
+              );
+            });
+            await p.locator("#card-cursor").waitFor({ state: "detached" });
+            await p.evaluate(() => window.finishSlow(47));
+            await p
+              .locator("#card-antigravity .meter")
+              .getByText("47%")
+              .waitFor();
+            await p.evaluate(() => {
+              window.scope = "b";
+              window.events["panel-open"]();
+            });
+            await p.waitForFunction(
+              () =>
+                window.reads.filter((x) => x === "antigravity").length === 3,
+            );
+            await p
+              .locator("#card-antigravity .meter")
+              .waitFor({ state: "detached" });
+            await p.evaluate(() => {
+              window.finishSlow(73);
+              localStorage.removeItem("choices");
+            });
+            await p
+              .locator("#card-antigravity .meter")
+              .getByText("73%")
+              .waitFor();
             await p.goto("http://localhost/index.html?folded");
             const fold = p.locator(".quota-fold button");
             await fold.hover();
@@ -540,7 +668,15 @@ try {
             await p.setViewportSize({ width: 520, height: 606 });
             await fold.click();
             await p.waitForSelector("#more-quotas", { state: "detached" });
+            await p.evaluate(() =>
+              localStorage.setItem("showQuotaSection", "false"),
+            );
             await p.goto("http://localhost/index.html");
+            await p.locator(".metrics").waitFor();
+            assert.equal(await p.locator(".providers").count(), 0);
+            await p.locator('footer [title*="立即上传"]').click();
+            await p.locator('footer [title*="立即上传"]:enabled').waitFor();
+            assert.deepEqual(await p.evaluate(() => window.reads), []);
             await p.evaluate(async () => {
               localStorage.setItem(
                 "skin",
@@ -658,6 +794,14 @@ try {
               .getByText(/¥/)
               .waitFor({ state: "visible" });
             await p.getByText("显示原生面板", { exact: true }).click();
+            await p.locator("iframe").waitFor({ state: "detached" });
+            assert.equal(await p.locator(".providers").count(), 0);
+            await p.evaluate(() => {
+              localStorage.setItem("showQuotaSection", "true");
+              window.dispatchEvent(
+                new StorageEvent("storage", { key: "showQuotaSection" }),
+              );
+            });
             await p.waitForSelector(".providers");
             await p.waitForSelector(".metrics");
           }
@@ -673,6 +817,14 @@ try {
           ]) {
             await p.getByRole("button", { name: title, exact: true }).click();
             assert.equal(await p.locator("section:visible h2").count(), 1);
+            if (title === "订阅配额") {
+              const toggle = p.getByLabel("显示订阅配额");
+              await toggle.uncheck();
+              await p.waitForFunction(
+                () => localStorage.getItem("showQuotaSection") === "false",
+              );
+              await toggle.check();
+            }
             if (title === "外观" && !classic) {
               const zip = zipSync({
                 "index.html": strToU8(

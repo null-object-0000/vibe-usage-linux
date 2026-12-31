@@ -40,10 +40,37 @@ test("standalone runtime works without a global Node, CLI or user account", (t) 
   const { run } = sandbox(t);
   const state = run("status");
   assert.equal(state.linked, false);
-  assert.equal(state.version, "0.15.27");
+  assert.equal(state.version, "0.15.28");
+  assert.equal(state.products.length, 6);
+  assert.ok(state.products.some((p) => p.id === "antigravity"));
   assert.equal(run("tick"), false);
   assert.equal(run("auto", false), true);
   assert.equal(run("status").enabled, false);
+});
+test("bundled quota fetch accepts a single product without credentials", (t) => {
+  const { home } = sandbox(t);
+  const response = JSON.parse(
+    execFileSync(
+      join(runtime, "node"),
+      [
+        join(runtime, "cli/bin/vibe-usage.js"),
+        "quota",
+        "fetch",
+        "--json",
+        "--product",
+        "zcode",
+      ],
+      {
+        env: { HOME: home, PATH: "/nonexistent", VIBE_USAGE_CONFIG_DIR: home },
+        encoding: "utf8",
+      },
+    ),
+  );
+  assert.equal(response.schemaVersion, 1);
+  assert.deepEqual(
+    response.products.map(({ id, status }) => [id, status]),
+    [["zcode", "missing_credentials"]],
+  );
 });
 test("cached releases must pass the CLI schema check, otherwise use bundled copy", (t) => {
   const { home, run } = sandbox(t);
@@ -56,7 +83,7 @@ test("cached releases must pass the CLI schema check, otherwise use bundled copy
   writeFileSync(join(dir, "complete"), "");
   const bin = join(dir, "package/bin/vibe-usage.js");
   writeFileSync(bin, "process.exit(1)");
-  assert.equal(run("status").version, "0.15.27");
+  assert.equal(run("status").version, "0.15.28");
   writeFileSync(
     bin,
     "console.log(JSON.stringify({schemaVersion:1,products:[]}))",
